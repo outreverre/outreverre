@@ -46,7 +46,7 @@ Pour refaire les mesures : exemples `mesure` de `outreverre-shell` et `blocage` 
 ## Ce qui manque
 
 - L'espace de noms du Shell : bibliothèques, réseau, téléphones, archives. Seuls les disques, les dossiers et `shell:` vers un dossier marchent.
-- Vignettes, vraies icônes, colonnes de propriétés, vrais noms de types, verre.
+- Grandes vignettes, colonnes de propriétés, vrais noms de types, verre.
 - La souris et l'aspect n'ont été vérifiés que sur des captures. Le lecteur d'écran n'a pas été essayé.
 - Aucune comparaison avec l'Explorateur, aucun essai sur un partage réseau ou une clé USB.
 - Une fenêtre ouverte sur une clé peut empêcher de l'éjecter.

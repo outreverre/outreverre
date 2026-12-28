@@ -9,6 +9,7 @@ publish.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 outreverre-core = { path = "../outreverre-core" }
+outreverre-ipc = { path = "../outreverre-ipc" }
 
 # Liaisons officielles de Microsoft : lecture des dossiers, suivi, tri, ouverture.
 [target.'cfg(windows)'.dependencies.windows]
@@ -21,6 +22,7 @@ features = [
     "Win32_System_Com",
     "Win32_System_Environment",
     "Win32_System_IO",
+    "Win32_System_JobObjects",
     "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_System_Time",

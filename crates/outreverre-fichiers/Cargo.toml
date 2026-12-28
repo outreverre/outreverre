@@ -9,6 +9,7 @@ publish.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 outreverre-core = { path = "../outreverre-core" }
+outreverre-ipc = { path = "../outreverre-ipc" }
 outreverre-shell = { path = "../outreverre-shell" }
 
 # Interface. Versions figées : GPUI change son API entre deux versions 0.x.
@@ -16,6 +17,8 @@ gpui = { version = "=0.3.0", default-features = false, features = ["windows-mani
 gpui_platform = { version = "=0.3.0", default-features = false }
 # Passe les listes des fils de lecture à l'interface. Déjà dans l'arbre de GPUI.
 async-channel = "2"
+# Type des images que GPUI dessine. Même version que la sienne, sans décodeur.
+image = { version = "0.25", default-features = false }
 # Déplace le curseur d'un caractère visible à la fois. Déjà dans l'arbre de GPUI.
 unicode-segmentation = "1"
 

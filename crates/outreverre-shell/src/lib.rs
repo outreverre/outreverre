@@ -4,6 +4,7 @@
 #![allow(unsafe_code)]
 
 pub mod dossier;
+pub mod images;
 mod lecture;
 pub mod lieux;
 pub mod texte;

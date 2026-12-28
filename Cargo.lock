@@ -3514,7 +3514,9 @@ dependencies = [
  "async-channel",
  "gpui",
  "gpui_platform",
+ "image",
  "outreverre-core",
+ "outreverre-ipc",
  "outreverre-shell",
  "png",
  "unicode-segmentation",
@@ -3524,6 +3526,11 @@ dependencies = [
 [[package]]
 name = "outreverre-hote"
 version = "0.0.0"
+dependencies = [
+ "outreverre-ipc",
+ "outreverre-shell",
+ "windows 0.101.0",
+]
 
 [[package]]
 name = "outreverre-index"
@@ -3550,6 +3557,7 @@ name = "outreverre-shell"
 version = "0.0.0"
 dependencies = [
  "outreverre-core",
+ "outreverre-ipc",
  "windows 0.101.0",
 ]
 

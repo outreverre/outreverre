@@ -3,13 +3,15 @@
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use async_channel::Sender;
-use gpui::{ScrollStrategy, UniformListScrollHandle};
+use gpui::{RenderImage, ScrollStrategy, UniformListScrollHandle};
 use outreverre_core::{Entree, Historique, Modele, Selection, Tri};
 use outreverre_shell::{
     Dossier, Etat, Lieu, Vue,
     lieux::{self, Cible, Disque},
     texte::cle_de_tri,
 };
+
+use crate::icones::Cle;
 
 /// Ce que les fils rapportent à la fenêtre. Le numéro est celui de l'ouverture qui a demandé.
 pub(crate) enum Nouvelle {
@@ -18,6 +20,7 @@ pub(crate) enum Nouvelle {
     Personnels(Vec<(String, PathBuf)>),
     Cible(u64, Result<Cible, String>),
     Echec(u64, String),
+    Icone(Cle, Option<Arc<RenderImage>>),
 }
 
 /// Lance un travail qui peut durer, hors du fil d'interface.

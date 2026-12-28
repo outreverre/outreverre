@@ -11,6 +11,8 @@
 #[cfg(windows)]
 mod fenetre;
 #[cfg(windows)]
+mod icones;
+#[cfg(windows)]
 mod memoire;
 #[cfg(windows)]
 mod onglet;

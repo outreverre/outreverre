@@ -142,7 +142,7 @@ Cette matrice dit ce que « 100 % fonctionnel » veut dire : toutes les lignes s
 | FIC-07 | Chemin cliquable et saisie | P0 | 1 | `SHParseDisplayName` | D | Chemin long, UNC, `shell:`, variable d'environnement | 🟡 |
 | FIC-08 | Tout au clavier | P0 | 1 | Raccourcis habituels | D | Parcours complet sans souris | 🟢 |
 | FIC-09 | Suivre les changements | P0 | 1 | `ReadDirectoryChangesExW`, `SHChangeNotifyRegister` | D | Dix mille créations en rafale : vue exacte | 🟢 |
-| FIC-10 | Icônes et vignettes | P0 | 1 | `IShellItemImageFactory`, dans l'hôte | D | Extension défaillante : l'hôte tombe, pas la fenêtre | ⬜ |
+| FIC-10 | Icônes et vignettes | P0 | 1 | `IShellItemImageFactory`, dans l'hôte | D | Extension défaillante : l'hôte tombe, pas la fenêtre | 🟢 |
 | FIC-11 | Accès rapide et favoris | P1 | 1 | `FOLDERID_QuickAccess` et liste propre | P | Épingles de l'Explorateur reprises | ⬜ |
 | FIC-12 | Ouvrir, ouvrir avec | P0 | 1 | `ShellExecuteExW`, `SHOpenWithDialog` | D | Type inconnu : dialogue de Windows affiché | 🟡 |
 | FIC-13 | Copier et déplacer | P0 | 2 | `CopyFile2`, `IFileOperation` hors disque local | D | Coupures brutales dans un VHDX : aucune perte | ⬜ |

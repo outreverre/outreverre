@@ -12,9 +12,9 @@ use std::{
 use async_channel::{Receiver, Sender};
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, NavigationDirection, Pixels, ScrollHandle,
-    ScrollStrategy, Stateful, Subscription, TitlebarOptions, Window, WindowBounds,
-    WindowControlArea, WindowOptions, div, point, prelude::*, px, size, uniform_list,
+    MouseButton, MouseDownEvent, MouseMoveEvent, NavigationDirection, ObjectFit, Pixels,
+    ScrollHandle, ScrollStrategy, Stateful, Subscription, TitlebarOptions, Window, WindowBounds,
+    WindowControlArea, WindowOptions, div, img, point, prelude::*, px, size, uniform_list,
 };
 use outreverre_core::{Cle, Entree, Sens, Tri};
 use outreverre_shell::{
@@ -24,6 +24,7 @@ use outreverre_shell::{
 };
 
 use crate::{
+    icones::Icones,
     memoire::Memoire,
     onglet::{Affichage, Nouvelle, Onglet, Souvenir, ailleurs},
     saisie::{Geste, Saisie},
@@ -64,6 +65,7 @@ struct Fenetre {
     /// Écart entre la souris et le haut du curseur de défilement, pendant qu'on le tire.
     tire: Option<Pixels>,
     defilement_onglets: ScrollHandle,
+    icones: Icones,
     envoi: Sender<Nouvelle>,
     _abonnements: Vec<Subscription>,
 }
@@ -147,6 +149,7 @@ impl Fenetre {
             focus,
             tire: None,
             defilement_onglets: ScrollHandle::new(),
+            icones: Icones::new(envoi.clone()),
             envoi,
             _abonnements: vec![abonnement],
         };
@@ -180,6 +183,7 @@ impl Fenetre {
                     return;
                 }
             }
+            Nouvelle::Icone(c, i) => self.icones.recoit(c, i, cx),
             Nouvelle::Personnels(p) => self.personnels = p,
             Nouvelle::Disques(d) => {
                 self.disques = d;
@@ -350,10 +354,7 @@ impl Fenetre {
             let d = self.disques.iter().find(|d| *d.nom == *e.nom)?;
             return Some(Cible::Lieu(Lieu::Dossier(d.racine.clone())));
         };
-        let p = ici.join(match &e.brut {
-            Some(b) => OsString::from_wide(b),
-            None => OsString::from(&*e.nom),
-        });
+        let p = chemin(&Lieu::Dossier(ici.clone()), e);
         Some(if e.est_dossier() {
             Cible::Lieu(Lieu::Dossier(p))
         } else {
@@ -922,38 +923,42 @@ impl Fenetre {
     fn rangees(
         &mut self,
         rangees: Range<usize>,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Vec<AnyElement> {
         let ce_pc = *self.o.lieux.actuel() == Lieu::CePc;
         let n = self.o.colonnes;
         let l = Arc::clone(&self.o.vue.liste);
         let un = |r: usize| Some((l.id(r)?, Arc::clone(l.entree(r)?)));
-        if self.o.affichage == Affichage::Details {
-            return rangees
+        let hauteur = self.o.affichage.case().1;
+        let v: Vec<_> = if self.o.affichage == Affichage::Details {
+            rangees
                 .filter_map(un)
-                .map(|(id, e)| self.ligne(id, &e, ce_pc, cx).into_any_element())
-                .collect();
-        }
-        rangees
-            .map(|rangee| {
-                let cases = (rangee * n..(rangee + 1) * n).map(|r| {
-                    // La dernière rangée garde ses places vides, pour des cases égales.
+                .map(|(id, e)| self.ligne(id, &e, ce_pc, window, cx).into_any_element())
+                .collect()
+        } else {
+            rangees
+                .map(|rangee| {
+                    let cases = (rangee * n..(rangee + 1) * n).map(|r| {
+                        // La dernière rangée garde ses places vides, pour des cases égales.
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .p(px(1.0))
+                            .children(un(r).map(|(id, e)| self.case(id, &e, window, cx)))
+                    });
                     div()
-                        .flex_1()
-                        .min_w_0()
-                        .p(px(1.0))
-                        .children(un(r).map(|(id, e)| self.case(id, &e, cx)))
-                });
-                div()
-                    .w_full()
-                    .h(px(self.o.affichage.case().1))
-                    .pr_4()
-                    .flex()
-                    .children(cases)
-                    .into_any_element()
-            })
-            .collect()
+                        .w_full()
+                        .h(px(hauteur))
+                        .pr_4()
+                        .flex()
+                        .children(cases)
+                        .into_any_element()
+                })
+                .collect()
+        };
+        self.icones.demande();
+        v
     }
 
     /// Fond, bordure et gestes communs à toutes les vues.
@@ -1010,15 +1015,33 @@ impl Fenetre {
             }))
     }
 
-    fn icone(e: &Entree, k: f32) -> Div {
+    /// L'image de Windows, ou notre dessin en attendant. Les dossiers gardent le nôtre.
+    fn icone(&mut self, e: &Entree, k: f32, window: &Window) -> Div {
         if e.est_dossier() {
-            theme::dossier(k)
-        } else {
-            theme::feuille(e.extension(), k)
+            return theme::dossier(k);
+        }
+        let grande = k > 1.0;
+        let cote = if grande { 52.0 } else { 20.0 };
+        let pixels = (cote * window.scale_factor()).round().clamp(16.0, 512.0) as u16;
+        let lieu = self.o.lieux.actuel();
+        match self.icones.prends(e, || chemin(lieu, e), pixels, grande) {
+            Some(i) => div()
+                .size(px(cote))
+                .flex_none()
+                .child(img(i).size_full().object_fit(ObjectFit::Contain)),
+            None => theme::feuille(e.extension(), k),
         }
     }
 
-    fn case(&self, id: u32, e: &Entree, cx: &mut Context<'_, Self>) -> Stateful<Div> {
+    fn case(
+        &mut self,
+        id: u32,
+        e: &Entree,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<Div> {
+        let grande = self.o.affichage == Affichage::Icones;
+        let icone = self.icone(e, if grande { 2.6 } else { 1.0 }, window);
         let nom = e.nom.to_string();
         let d = self
             .element(id, e, cx)
@@ -1029,7 +1052,7 @@ impl Fenetre {
         if self.o.affichage == Affichage::Liste {
             return d
                 .gap_3()
-                .child(Self::icone(e, 1.0))
+                .child(icone)
                 .child(div().flex_1().min_w_0().truncate().child(nom));
         }
         d.flex_col()
@@ -1041,7 +1064,7 @@ impl Fenetre {
                     .flex_none()
                     .flex()
                     .items_center()
-                    .child(Self::icone(e, 2.6)),
+                    .child(icone),
             )
             .child(
                 div()
@@ -1055,7 +1078,15 @@ impl Fenetre {
             )
     }
 
-    fn ligne(&self, id: u32, e: &Entree, ce_pc: bool, cx: &mut Context<'_, Self>) -> Stateful<Div> {
+    fn ligne(
+        &mut self,
+        id: u32,
+        e: &Entree,
+        ce_pc: bool,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<Div> {
+        let icone = self.icone(e, 1.0, window);
         let cellule = |l: f32, t: String| {
             div()
                 .w(px(l))
@@ -1090,7 +1121,7 @@ impl Fenetre {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(Self::icone(e, 1.0))
+                    .child(icone)
                     .child(div().flex_1().min_w_0().truncate().child(e.nom.to_string())),
             )
             .when(!ce_pc, |d| {
@@ -1356,6 +1387,7 @@ impl Fenetre {
 impl Render for Fenetre {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         self.mesure(window);
+        self.icones.commence();
         let nom = self.o.lieux.actuel().nom();
         window.set_window_title(&nom);
         let filtre = (self.mode == Mode::Filtre || !self.o.filtre.is_empty()).then(|| {
@@ -1493,6 +1525,18 @@ impl Render for Fenetre {
                             .child(self.pied()),
                     ),
             )
+    }
+}
+
+/// Chemin d'un élément, sans perdre un nom que l'Unicode ne sait pas écrire.
+fn chemin(lieu: &Lieu, e: &Entree) -> PathBuf {
+    let nom = match &e.brut {
+        Some(b) => OsString::from_wide(b),
+        None => OsString::from(&*e.nom),
+    };
+    match lieu {
+        Lieu::Dossier(d) => d.join(nom),
+        Lieu::CePc => nom.into(),
     }
 }
 
