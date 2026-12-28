@@ -41,12 +41,18 @@ Pour refaire les mesures : exemples `mesure` de `outreverre-shell` et `blocage` 
 
 - Modèle : 14 tests, dont l'ordre total du tri, la vue exacte après une suite de changements au hasard, et la sélection après une suite de gestes au hasard.
 - Vrais dossiers temporaires : 10 000 créations en rafale mêlées de suppressions, renommages, dossier supprimé puis recréé, chemin de plus de 260 caractères.
-- Fenêtre simulée par GPUI : parcours complet au clavier.
+- Fenêtre simulée par GPUI : parcours complet au clavier, onglets et vues. Cinquante onglets écrits puis relus à l'identique.
 
 ## Ce qui manque
 
 - L'espace de noms du Shell : bibliothèques, réseau, téléphones, archives. Seuls les disques, les dossiers et `shell:` vers un dossier marchent.
-- Onglets, autres vues, vraies icônes, colonnes de propriétés, vrais noms de types, verre.
+- Vignettes, vraies icônes, colonnes de propriétés, vrais noms de types, verre.
 - La souris et l'aspect n'ont été vérifiés que sur des captures. Le lecteur d'écran n'a pas été essayé.
 - Aucune comparaison avec l'Explorateur, aucun essai sur un partage réseau ou une clé USB.
 - Une fenêtre ouverte sur une clé peut empêcher de l'éjecter.
+
+## Onglets et vues
+
+- Chaque onglet a son lieu, sa sélection et sa vue : détails, liste ou icônes. Un onglet caché continue de suivre son dossier.
+- Les onglets rouvrent au lancement suivant, depuis `%LOCALAPPDATA%\Outreverre\onglets.txt`. Un onglet rouvert ne lit son dossier que lorsqu'on le regarde.
+- Lancée avec un dossier, la fenêtre ne lit ni n'écrit ce fichier.

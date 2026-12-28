@@ -12,35 +12,26 @@ use std::{
 use async_channel::{Receiver, Sender};
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, NavigationDirection, Pixels, ScrollStrategy,
-    Stateful, Subscription, TitlebarOptions, UniformListScrollHandle, Window, WindowBounds,
+    MouseButton, MouseDownEvent, MouseMoveEvent, NavigationDirection, Pixels, ScrollHandle,
+    ScrollStrategy, Stateful, Subscription, TitlebarOptions, Window, WindowBounds,
     WindowControlArea, WindowOptions, div, point, prelude::*, px, size, uniform_list,
 };
-use outreverre_core::{Cle, Entree, Historique, Liste, Modele, Selection, Sens, Tri};
+use outreverre_core::{Cle, Entree, Sens, Tri};
 use outreverre_shell::{
-    Dossier, Etat, Lieu, Vue,
+    Etat, Lieu,
     lieux::{self, Cible, Disque},
-    texte::{cle_de_tri, date_courte},
+    texte::date_courte,
 };
 
 use crate::{
+    memoire::Memoire,
+    onglet::{Affichage, Nouvelle, Onglet, Souvenir, ailleurs},
     saisie::{Geste, Saisie},
     theme,
 };
 
-const LIGNE: f32 = 32.0;
 /// Au-delà, une nouvelle lettre commence une nouvelle recherche.
 const FRAPPE: Duration = Duration::from_millis(1000);
-
-/// Ce que les fils rapportent à la fenêtre.
-enum Nouvelle {
-    /// Vue d'un dossier, avec le numéro de l'ouverture qui l'a demandée.
-    Vue(u64, Vue),
-    Disques(Vec<Disque>),
-    Personnels(Vec<(String, PathBuf)>),
-    Cible(Result<Cible, String>),
-    Echec(String),
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -49,34 +40,36 @@ enum Mode {
     Filtre,
 }
 
+/// Ce qu'une fenêtre montre en s'ouvrant.
+pub(crate) enum Depart {
+    /// Un texte à comprendre comme une adresse. Rien : Ce PC.
+    Adresse(Option<String>),
+    /// Les onglets de la dernière fois, et le fichier où retenir la suite.
+    Onglets(Vec<Souvenir>, usize, PathBuf),
+}
+
 struct Fenetre {
-    lieux: Historique<Lieu>,
-    /// Compte les ouvertures : une vue en retard d'un dossier quitté est ignorée.
-    ouverture: u64,
-    dossier: Option<Dossier>,
-    vue: Vue,
+    /// L'onglet regardé. Sa place dans `rangs` est vide.
+    o: Onglet,
+    rangs: Vec<Option<Onglet>>,
+    courant: usize,
+    fermes: Vec<Souvenir>,
+    numeros: u64,
+    memoire: Option<Memoire>,
     disques: Vec<Disque>,
     personnels: Vec<(String, PathBuf)>,
-    selection: Selection,
-    /// Élément à choisir dès qu'il apparaît : le dossier d'où l'on remonte.
-    attendu: Option<String>,
-    tri: Tri,
-    caches: bool,
-    filtre: String,
     mode: Mode,
     saisie: Entity<Saisie>,
     focus: FocusHandle,
-    defilement: UniformListScrollHandle,
     /// Écart entre la souris et le haut du curseur de défilement, pendant qu'on le tire.
     tire: Option<Pixels>,
-    frappe: (String, Option<Instant>),
-    message: Option<String>,
+    defilement_onglets: ScrollHandle,
     envoi: Sender<Nouvelle>,
     _abonnements: Vec<Subscription>,
 }
 
-/// Ouvre une fenêtre. Sans dossier, elle montre Ce PC.
-pub(crate) fn ouvre(depart: Option<String>, focus: bool, cx: &mut App) {
+/// Ouvre une fenêtre.
+pub(crate) fn ouvre(depart: Depart, focus: bool, cx: &mut App) {
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
             cx.quit();
@@ -104,18 +97,8 @@ pub(crate) fn ouvre(depart: Option<String>, focus: bool, cx: &mut App) {
     .detach();
 }
 
-/// Lance un travail qui peut durer, hors du fil d'interface.
-fn ailleurs(envoi: &Sender<Nouvelle>, f: impl FnOnce() -> Option<Nouvelle> + Send + 'static) {
-    let envoi = envoi.clone();
-    std::thread::spawn(move || {
-        if let Some(n) = f() {
-            let _ = envoi.send_blocking(n);
-        }
-    });
-}
-
 impl Fenetre {
-    fn new(depart: Option<String>, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+    fn new(depart: Depart, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let (envoi, reception) = async_channel::unbounded();
         let saisie = cx.new(Saisie::new);
         let abonnement = cx.subscribe_in(&saisie, window, Self::saisi);
@@ -126,37 +109,50 @@ impl Fenetre {
         ailleurs(&envoi, || {
             Some(Nouvelle::Personnels(lieux::dossiers_personnels()))
         });
-        ailleurs(&envoi, || Some(Nouvelle::Disques(lieux::disques())));
-        if let Some(d) = depart {
-            ailleurs(&envoi, move || {
-                Some(Nouvelle::Cible(lieux::comprend(&d, &Lieu::CePc)))
-            });
+        let (mut souvenirs, courant, memoire) = match depart {
+            Depart::Adresse(a) => {
+                if let Some(a) = a {
+                    // La première ouverture porte le numéro 1.
+                    ailleurs(&envoi, move || {
+                        Some(Nouvelle::Cible(1, lieux::comprend(&a, &Lieu::CePc)))
+                    });
+                }
+                (Vec::new(), 0, None)
+            }
+            Depart::Onglets(s, c, f) => (s, c, Some(Memoire::new(f))),
+        };
+        if souvenirs.is_empty() {
+            souvenirs.push(Souvenir::simple(Lieu::CePc));
         }
-        Self {
-            lieux: Historique::new(Lieu::CePc),
-            ouverture: 0,
-            dossier: None,
-            vue: Vue {
-                liste: Arc::default(),
-                etat: Etat::EnCours,
-            },
+        let mut rangs: Vec<_> = souvenirs
+            .into_iter()
+            .map(|s| Some(Onglet::new(s, false)))
+            .collect();
+        let courant = courant.min(rangs.len() - 1);
+        let o = rangs
+            .get_mut(courant)
+            .and_then(Option::take)
+            .unwrap_or_else(|| Onglet::new(Souvenir::simple(Lieu::CePc), false));
+        let mut f = Self {
+            o,
+            rangs,
+            courant,
+            fermes: Vec::new(),
+            numeros: 0,
+            memoire,
             disques: Vec::new(),
             personnels: Vec::new(),
-            selection: Selection::default(),
-            attendu: None,
-            tri: Tri::default(),
-            caches: false,
-            filtre: String::new(),
             mode: Mode::Liste,
             saisie,
             focus,
-            defilement: UniformListScrollHandle::new(),
             tire: None,
-            frappe: (String::new(), None),
-            message: None,
+            defilement_onglets: ScrollHandle::new(),
             envoi,
             _abonnements: vec![abonnement],
-        }
+        };
+        f.charge();
+        f.defilement_onglets.scroll_to_item(courant);
+        f
     }
 
     async fn ecoute(
@@ -173,195 +169,253 @@ impl Fenetre {
 
     fn apprend(&mut self, n: Nouvelle, cx: &mut Context<'_, Self>) {
         match n {
-            Nouvelle::Vue(o, v) if o == self.ouverture => self.recoit(v),
-            Nouvelle::Vue(..) => return,
+            Nouvelle::Vue(o, v) => {
+                if o == self.o.ouverture {
+                    self.o.recoit(v);
+                } else {
+                    // Un onglet caché reste à jour, sans redessiner la fenêtre.
+                    if let Some(o) = self.rangs.iter_mut().flatten().find(|x| x.ouverture == o) {
+                        o.recoit(v);
+                    }
+                    return;
+                }
+            }
             Nouvelle::Personnels(p) => self.personnels = p,
             Nouvelle::Disques(d) => {
                 self.disques = d;
-                if *self.lieux.actuel() == Lieu::CePc {
-                    self.montre_les_disques();
+                for o in self.rangs.iter_mut().flatten().chain([&mut self.o]) {
+                    if o.charge && *o.lieux.actuel() == Lieu::CePc {
+                        o.montre_les_disques(&self.disques);
+                    }
                 }
             }
-            Nouvelle::Cible(Ok(Cible::Lieu(l))) => self.va(l),
-            Nouvelle::Cible(Ok(Cible::Fichier(p))) => self.lance(p),
-            Nouvelle::Cible(Err(m)) | Nouvelle::Echec(m) => self.message = Some(m),
+            Nouvelle::Cible(o, c) if o == self.o.ouverture => match c {
+                Ok(Cible::Lieu(l)) => self.va(l),
+                Ok(Cible::Fichier(p)) => self.lance(p),
+                Err(m) => self.o.message = Some(m),
+            },
+            Nouvelle::Echec(o, m) if o == self.o.ouverture => self.o.message = Some(m),
+            Nouvelle::Cible(..) | Nouvelle::Echec(..) => return,
         }
         cx.notify();
     }
 
-    fn recoit(&mut self, v: Vue) {
-        self.selection.suit(&self.vue.liste, &v.liste);
-        self.vue = v;
-        if let Some(nom) = &self.attendu {
-            let l = &self.vue.liste;
-            let trouve = (0..l.len()).find(|&i| l.entree(i).is_some_and(|e| *e.nom == **nom));
-            if let Some(i) = trouve {
-                self.attendu = None;
-                self.selection.seul(l, i);
-                self.defilement.scroll_to_item(i, ScrollStrategy::Center);
-            } else if self.vue.etat != Etat::EnCours {
-                self.attendu = None;
-            }
+    // Onglets
+
+    fn onglet(&self, i: usize) -> &Onglet {
+        self.rangs
+            .get(i)
+            .and_then(Option::as_ref)
+            .unwrap_or(&self.o)
+    }
+
+    /// Retient les onglets pour la prochaine fois.
+    fn note(&self) {
+        if let Some(m) = &self.memoire {
+            let v = (0..self.rangs.len()).map(|i| self.onglet(i).souvenir());
+            m.note(v.collect(), self.courant);
         }
     }
 
-    /// Ce PC est une liste comme une autre : le clavier et la sélection y marchent pareil.
-    fn montre_les_disques(&mut self) {
-        let mut m = Modele::new(self.tri, true);
-        m.filtre(&self.filtre);
-        for d in &self.disques {
-            let nom: Vec<u16> = d.nom.encode_utf16().collect();
-            m.ajoute(Entree {
-                cle: cle_de_tri(&nom),
-                nom: d.nom.as_str().into(),
-                brut: None,
-                taille: d.total,
-                modifie: 0,
-                attributs: 0x10,
-            });
+    fn montre(&mut self, i: usize) {
+        let Some(o) = self.rangs.get_mut(i).and_then(Option::take) else {
+            return;
+        };
+        let ancien = std::mem::replace(&mut self.o, o);
+        if let Some(place) = self.rangs.get_mut(self.courant) {
+            *place = Some(ancien);
         }
-        let liste = Arc::new(m.liste());
-        self.recoit(Vue {
-            liste,
-            etat: Etat::Pret,
-        });
+        self.arrive(i);
+    }
+
+    /// L'onglet `i` vient de passer devant.
+    fn arrive(&mut self, i: usize) {
+        self.courant = i;
+        self.mode = Mode::Liste;
+        self.tire = None;
+        self.defilement_onglets.scroll_to_item(i);
+        if self.o.charge {
+            self.note();
+        } else {
+            self.charge();
+        }
+    }
+
+    /// Ouvre un onglet juste après l'actuel, devant ou en réserve.
+    fn nouvel_onglet(&mut self, s: Souvenir, devant: bool) {
+        let i = self.courant + 1;
+        self.rangs.insert(i, Some(Onglet::new(s, self.o.caches)));
+        if devant {
+            self.montre(i);
+        } else {
+            self.note();
+        }
+    }
+
+    fn ferme(&mut self, i: usize, window: &mut Window) {
+        if self.rangs.len() < 2 {
+            return window.remove_window();
+        }
+        self.fermes.push(self.onglet(i).souvenir());
+        if i == self.courant {
+            let voisin = if i + 1 < self.rangs.len() {
+                i + 1
+            } else {
+                i - 1
+            };
+            if let Some(o) = self.rangs.get_mut(voisin).and_then(Option::take) {
+                self.o = o;
+            }
+            self.rangs.remove(i);
+            self.arrive(voisin - usize::from(voisin > i));
+        } else {
+            self.rangs.remove(i);
+            self.courant -= usize::from(i < self.courant);
+            self.note();
+        }
     }
 
     // Navigation
 
     fn va(&mut self, l: Lieu) {
-        if *self.lieux.actuel() == l {
+        if *self.o.lieux.actuel() == l {
             return self.relit();
         }
-        self.lieux.va(l);
+        self.o.lieux.va(l);
         self.charge();
     }
 
     fn charge(&mut self) {
-        self.ouverture += 1;
-        self.dossier = None;
-        self.selection = Selection::default();
-        self.filtre.clear();
+        self.numeros += 1;
         self.mode = Mode::Liste;
-        self.message = None;
-        self.frappe.0.clear();
-        self.vue = Vue {
-            liste: Arc::default(),
-            etat: Etat::EnCours,
-        };
-        self.defilement.scroll_to_item(0, ScrollStrategy::Top);
-        let Lieu::Dossier(p) = self.lieux.actuel() else {
-            self.montre_les_disques();
-            let envoi = &self.envoi;
-            return ailleurs(envoi, || Some(Nouvelle::Disques(lieux::disques())));
-        };
-        let (envoi, o) = (self.envoi.clone(), self.ouverture);
-        let d = Dossier::ouvre(p.clone(), self.tri, self.caches, move |v| {
-            let _ = envoi.send_blocking(Nouvelle::Vue(o, v));
-        });
-        match d {
-            Ok(d) => self.dossier = Some(d),
-            Err(e) => self.vue.etat = Etat::Erreur(e.to_string()),
-        }
+        self.o.charge(self.numeros, &self.envoi, &self.disques);
+        self.note();
     }
 
     fn remonte(&mut self) {
-        let ici = self.lieux.actuel();
+        let ici = self.o.lieux.actuel();
         let Some(parent) = ici.parent() else { return };
-        let nom = match (ici, &parent) {
+        self.o.attendu = self.nom_dans(ici, &parent);
+        self.o.lieux.va(parent);
+        self.charge();
+    }
+
+    /// Nom sous lequel `ici` apparaît dans la liste de son parent.
+    fn nom_dans(&self, ici: &Lieu, parent: &Lieu) -> Option<String> {
+        match (ici, parent) {
             (Lieu::Dossier(p), Lieu::CePc) => self
                 .disques
                 .iter()
                 .find(|d| d.racine == *p)
                 .map(|d| d.nom.clone()),
             _ => Some(ici.nom()),
-        };
-        self.attendu = nom;
-        self.lieux.va(parent);
-        self.charge();
+        }
     }
 
     fn recule(&mut self) {
-        let ici = self.lieux.actuel().clone();
-        if self.lieux.precedent() {
-            if ici.parent().as_ref() == Some(self.lieux.actuel()) {
-                self.attendu = Some(ici.nom());
+        let ici = self.o.lieux.actuel().clone();
+        if self.o.lieux.precedent() {
+            if ici.parent().as_ref() == Some(self.o.lieux.actuel()) {
+                self.o.attendu = self.nom_dans(&ici, self.o.lieux.actuel());
             }
             self.charge();
         }
     }
 
     fn avance(&mut self) {
-        if self.lieux.suivant() {
+        if self.o.lieux.suivant() {
             self.charge();
         }
     }
 
     fn relit(&mut self) {
-        match &self.dossier {
+        match &self.o.dossier {
             Some(d) => d.relit(),
             None => ailleurs(&self.envoi, || Some(Nouvelle::Disques(lieux::disques()))),
         }
     }
 
     fn lance(&mut self, p: PathBuf) {
-        self.message = None;
+        self.o.message = None;
+        let o = self.o.ouverture;
         ailleurs(&self.envoi, move || {
-            lieux::ouvre(&p).err().map(Nouvelle::Echec)
+            lieux::ouvre(&p).err().map(|m| Nouvelle::Echec(o, m))
         });
     }
 
-    fn ouvre_rang(&mut self, rang: usize) {
-        let Some(e) = self.vue.liste.entree(rang).cloned() else {
-            return;
+    /// Ce que désigne une ligne : un lieu où aller, ou un fichier à ouvrir.
+    fn cible(&self, rang: usize) -> Option<Cible> {
+        let e = self.o.vue.liste.entree(rang)?;
+        let Lieu::Dossier(ici) = self.o.lieux.actuel() else {
+            let d = self.disques.iter().find(|d| *d.nom == *e.nom)?;
+            return Some(Cible::Lieu(Lieu::Dossier(d.racine.clone())));
         };
-        let Lieu::Dossier(ici) = self.lieux.actuel() else {
-            if let Some(d) = self.disques.iter().find(|d| *d.nom == *e.nom) {
-                self.va(Lieu::Dossier(d.racine.clone()));
-            }
-            return;
-        };
-        let nom = match &e.brut {
+        let p = ici.join(match &e.brut {
             Some(b) => OsString::from_wide(b),
             None => OsString::from(&*e.nom),
-        };
-        let p = ici.join(nom);
-        if e.est_dossier() {
-            self.va(Lieu::Dossier(p));
+        });
+        Some(if e.est_dossier() {
+            Cible::Lieu(Lieu::Dossier(p))
         } else {
-            self.lance(p);
+            Cible::Fichier(p)
+        })
+    }
+
+    fn ouvre_rang(&mut self, rang: usize) {
+        match self.cible(rang) {
+            Some(Cible::Lieu(l)) => self.va(l),
+            Some(Cible::Fichier(p)) => self.lance(p),
+            None => {}
         }
+    }
+
+    /// Ouvre un dossier dans un onglet, sans quitter l'actuel.
+    fn ouvre_a_cote(&mut self, l: Lieu) {
+        self.nouvel_onglet(
+            Souvenir {
+                lieu: l,
+                ..self.o.souvenir()
+            },
+            false,
+        );
     }
 
     // Affichage
 
+    /// Change de vue sans toucher à la sélection, et garde l'élément actif visible.
+    fn affiche(&mut self, a: Affichage) {
+        self.o.affichage = a;
+        self.note();
+    }
+
     fn trie_par(&mut self, cle: Cle) {
-        let sens = match (self.tri.cle == cle, self.tri.sens) {
+        let sens = match (self.o.tri.cle == cle, self.o.tri.sens) {
             (true, Sens::Croissant) => Sens::Decroissant,
             _ => Sens::Croissant,
         };
-        self.tri = Tri { cle, sens };
-        match &self.dossier {
-            Some(d) => d.trie(self.tri),
-            None => self.montre_les_disques(),
+        self.o.tri = Tri { cle, sens };
+        self.note();
+        match &self.o.dossier {
+            Some(d) => d.trie(self.o.tri),
+            None => self.o.montre_les_disques(&self.disques),
         }
     }
 
     fn filtre_par(&mut self, texte: &str) {
-        if self.filtre != texte {
-            self.filtre = texte.to_owned();
-            match &self.dossier {
-                Some(d) => d.filtre(self.filtre.clone()),
-                None => self.montre_les_disques(),
+        if self.o.filtre != texte {
+            self.o.filtre = texte.to_owned();
+            match &self.o.dossier {
+                Some(d) => d.filtre(self.o.filtre.clone()),
+                None => self.o.montre_les_disques(&self.disques),
             }
         }
     }
 
     fn edite(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.mode = mode;
-        let texte = match (mode, self.lieux.actuel()) {
+        let texte = match (mode, self.o.lieux.actuel()) {
             (Mode::Adresse, Lieu::Dossier(p)) => p.display().to_string(),
-            (Mode::Filtre, _) => self.filtre.clone(),
+            (Mode::Filtre, _) => self.o.filtre.clone(),
             _ => String::new(),
         };
         self.saisie.update(cx, |s, cx| {
@@ -384,9 +438,10 @@ impl Fenetre {
             (_, Geste::Change) => {}
             (mode, fin) => {
                 if mode == Mode::Adresse && *fin == Geste::Valide {
-                    let ici = self.lieux.actuel().clone();
+                    let ici = self.o.lieux.actuel().clone();
+                    let o = self.o.ouverture;
                     ailleurs(&self.envoi, move || {
-                        Some(Nouvelle::Cible(lieux::comprend(&texte, &ici)))
+                        Some(Nouvelle::Cible(o, lieux::comprend(&texte, &ici)))
                     });
                 } else if mode == Mode::Filtre && *fin == Geste::Annule {
                     self.filtre_par("");
@@ -398,15 +453,18 @@ impl Fenetre {
         cx.notify();
     }
 
-    fn rang_actif(&self) -> Option<usize> {
-        self.selection
-            .actif()
-            .and_then(|id| self.vue.liste.rang(id))
-    }
-
     fn par_page(&self) -> usize {
-        let h = self.defilement.0.borrow().base_handle.bounds().size.height;
-        ((h / px(LIGNE)) as usize).saturating_sub(1).max(1)
+        let h = self
+            .o
+            .defilement
+            .0
+            .borrow()
+            .base_handle
+            .bounds()
+            .size
+            .height;
+        let rangees = ((h / px(self.o.affichage.case().1)) as usize).saturating_sub(1);
+        rangees.max(1) * self.o.colonnes
     }
 
     /// Raccourcis valables partout dans la fenêtre.
@@ -427,19 +485,43 @@ impl Fenetre {
             }
             ("f" | "e", true, false) | ("f3", ..) => self.edite(Mode::Filtre, window, cx),
             ("h", true, false) => {
-                self.caches = !self.caches;
-                if let Some(d) = &self.dossier {
-                    d.montre_les_caches(self.caches);
+                self.o.caches = !self.o.caches;
+                if let Some(d) = &self.o.dossier {
+                    d.montre_les_caches(self.o.caches);
                 }
             }
             ("n", true, false) => {
-                let ici = match self.lieux.actuel() {
+                let ici = match self.o.lieux.actuel() {
                     Lieu::Dossier(p) => Some(p.display().to_string()),
                     Lieu::CePc => None,
                 };
-                cx.defer(move |cx| ouvre(ici, true, cx));
+                cx.defer(move |cx| ouvre(Depart::Adresse(ici), true, cx));
             }
-            ("w", true, false) => window.remove_window(),
+            ("w" | "f4", true, false) => self.ferme(self.courant, window),
+            ("t", true, false) if m.shift => {
+                if let Some(s) = self.fermes.pop() {
+                    self.nouvel_onglet(s, true);
+                }
+            }
+            ("t", true, false) => self.nouvel_onglet(self.o.souvenir(), true),
+            ("tab", true, false) => {
+                let n = self.rangs.len();
+                let pas = if m.shift { n - 1 } else { 1 };
+                self.montre((self.courant + pas) % n);
+            }
+            (c, true, false) if m.shift => match chiffre(c) {
+                // Les numéros de l'Explorateur.
+                Some(2..=4) => self.affiche(Affichage::Icones),
+                Some(5) => self.affiche(Affichage::Liste),
+                Some(6) => self.affiche(Affichage::Details),
+                _ => return,
+            },
+            (c, true, false) => match chiffre(c) {
+                // Ctrl+9 va au dernier, comme dans les navigateurs.
+                Some(9) => self.montre(self.rangs.len() - 1),
+                Some(n) => self.montre(n - 1),
+                None => return,
+            },
             _ => return,
         }
         // Un chargement quitte la saisie : le clavier doit suivre.
@@ -456,14 +538,25 @@ impl Fenetre {
         if m.alt || m.platform {
             return;
         }
-        let dernier = self.vue.liste.len().saturating_sub(1);
-        let actif = self.rang_actif();
+        let dernier = self.o.vue.liste.len().saturating_sub(1);
+        let actif = self.o.rang_actif();
         let page = self.par_page();
+        let cols = self.o.colonnes;
         let depuis = |f: &dyn Fn(usize) -> usize| actif.map_or(0, f).min(dernier);
-        let cherche = !self.frappe.0.is_empty() && self.frappe_recente();
+        let cherche = !self.o.frappe.0.is_empty() && self.frappe_recente();
         let but = match e.keystroke.key.as_str() {
-            "down" => depuis(&|r| r + 1),
-            "up" => depuis(&|r| r.saturating_sub(1)),
+            "down" => depuis(&|r| {
+                if r + cols <= dernier {
+                    r + cols
+                } else if r / cols < dernier / cols {
+                    dernier
+                } else {
+                    r
+                }
+            }),
+            "up" => depuis(&|r| r.checked_sub(cols).unwrap_or(r)),
+            "right" if cols > 1 => depuis(&|r| r + 1),
+            "left" if cols > 1 => depuis(&|r| r.saturating_sub(1)),
             "pagedown" => depuis(&|r| r + page),
             "pageup" => depuis(&|r| r.saturating_sub(page)),
             "home" => 0,
@@ -481,21 +574,21 @@ impl Fenetre {
                 return cx.notify();
             }
             "escape" => {
-                self.selection.vide();
-                self.message = None;
+                self.o.selection.vide();
+                self.o.message = None;
                 self.filtre_par("");
                 return cx.notify();
             }
             "a" if m.control => {
-                self.selection.tout(&self.vue.liste);
+                self.o.selection.tout(&self.o.vue.liste);
                 return cx.notify();
             }
             "space" if !cherche => {
                 if let Some(r) = actif {
                     if m.control {
-                        self.selection.bascule(&self.vue.liste, r);
+                        self.o.selection.bascule(&self.o.vue.liste, r);
                     } else {
-                        self.selection.seul(&self.vue.liste, r);
+                        self.o.selection.seul(&self.o.vue.liste, r);
                     }
                 }
                 return cx.notify();
@@ -503,19 +596,19 @@ impl Fenetre {
             _ if m.control => return,
             _ => return self.frappe(e, actif, cx),
         };
-        let l = &self.vue.liste;
+        let l = &self.o.vue.liste;
         match (m.shift, m.control) {
-            (true, _) => self.selection.etend(l, but),
-            (_, true) => self.selection.deplace(l, but),
-            _ => self.selection.seul(l, but),
+            (true, _) => self.o.selection.etend(l, but),
+            (_, true) => self.o.selection.deplace(l, but),
+            _ => self.o.selection.seul(l, but),
         }
-        self.defilement.scroll_to_item(but, ScrollStrategy::Nearest);
+        self.o.defile_a(but, ScrollStrategy::Nearest);
         cx.stop_propagation();
         cx.notify();
     }
 
     fn frappe_recente(&self) -> bool {
-        self.frappe.1.is_some_and(|t| t.elapsed() < FRAPPE)
+        self.o.frappe.1.is_some_and(|t| t.elapsed() < FRAPPE)
     }
 
     /// Taper un début de nom y va. Répéter une lettre passe au suivant.
@@ -527,18 +620,18 @@ impl Fenetre {
             return;
         }
         if !self.frappe_recente() {
-            self.frappe.0.clear();
+            self.o.frappe.0.clear();
         }
-        self.frappe.1 = Some(Instant::now());
-        let repete = self.frappe.0 == *c;
+        self.o.frappe.1 = Some(Instant::now());
+        let repete = self.o.frappe.0 == *c;
         if !repete {
-            self.frappe.0.push_str(c);
+            self.o.frappe.0.push_str(c);
         }
-        let suivant = repete || self.frappe.0 == *c;
+        let suivant = repete || self.o.frappe.0 == *c;
         let depuis = actif.map_or(0, |r| if suivant { r + 1 } else { r });
-        if let Some(r) = self.vue.liste.cherche(&self.frappe.0, depuis) {
-            self.selection.seul(&self.vue.liste, r);
-            self.defilement.scroll_to_item(r, ScrollStrategy::Nearest);
+        if let Some(r) = self.o.vue.liste.cherche(&self.o.frappe.0, depuis) {
+            self.o.selection.seul(&self.o.vue.liste, r);
+            self.o.defile_a(r, ScrollStrategy::Nearest);
         }
         cx.stop_propagation();
         cx.notify();
@@ -587,7 +680,7 @@ impl Fenetre {
                 .child(self.saisie.clone())
                 .into_any_element();
         }
-        let etapes = self.lieux.actuel().etapes();
+        let etapes = self.o.lieux.actuel().etapes();
         let n = etapes.len();
         // Un chemin profond garde ses dernières étapes, les plus utiles.
         let saute = n.saturating_sub(5);
@@ -683,7 +776,7 @@ impl Fenetre {
                 "precedent",
                 "\u{e72b}",
                 "Précédent",
-                self.lieux.a_un_precedent(),
+                self.o.lieux.a_un_precedent(),
                 cx,
                 Self::recule,
             ))
@@ -691,7 +784,7 @@ impl Fenetre {
                 "suivant",
                 "\u{e72a}",
                 "Suivant",
-                self.lieux.a_un_suivant(),
+                self.o.lieux.a_un_suivant(),
                 cx,
                 Self::avance,
             ))
@@ -699,12 +792,22 @@ impl Fenetre {
                 "parent",
                 "\u{e74a}",
                 "Dossier parent",
-                *self.lieux.actuel() != Lieu::CePc,
+                *self.o.lieux.actuel() != Lieu::CePc,
                 cx,
                 Self::remonte,
             ))
             .child(div().w_2())
             .child(self.chemin(cx))
+            .child(Self::bouton(
+                "nouvel-onglet",
+                "\u{e710}",
+                "Nouvel onglet",
+                true,
+                cx,
+                |f| {
+                    f.nouvel_onglet(f.o.souvenir(), true);
+                },
+            ))
             .child(
                 div()
                     .w(px(60.0))
@@ -735,7 +838,7 @@ impl Fenetre {
     }
 
     fn acces(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let ici = self.lieux.actuel();
+        let ici = self.o.lieux.actuel();
         let entrees = [("Ce PC".to_owned(), Lieu::CePc)].into_iter().chain(
             self.personnels
                 .iter()
@@ -762,7 +865,7 @@ impl Fenetre {
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                     })
                     .when(!actuel, |d| d.hover(|s| s.bg(theme::survol())))
-                    .child(theme::dossier())
+                    .child(theme::dossier(1.0))
                     .child(div().truncate().child(nom))
                     .on_click(cx.listener(move |f, _, window, cx| {
                         f.va(l.clone());
@@ -774,7 +877,7 @@ impl Fenetre {
 
     fn colonnes(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let colonne = |id: &'static str, nom: &'static str, cle: Cle| {
-            let fleche = (self.tri.cle == cle).then_some(match self.tri.sens {
+            let fleche = (self.o.tri.cle == cle).then_some(match self.o.tri.sens {
                 Sens::Croissant => "\u{e70e}",
                 Sens::Decroissant => "\u{e70d}",
             });
@@ -794,7 +897,7 @@ impl Fenetre {
                     cx.notify();
                 }))
         };
-        let ce_pc = *self.lieux.actuel() == Lieu::CePc;
+        let ce_pc = *self.o.lieux.actuel() == Lieu::CePc;
         div()
             .h(px(28.0))
             .flex_none()
@@ -815,29 +918,144 @@ impl Fenetre {
             )
     }
 
-    fn lignes(
+    /// Une ligne en vue détails, une rangée de cases dans les autres.
+    fn rangees(
         &mut self,
-        rangs: Range<usize>,
+        rangees: Range<usize>,
         _: &mut Window,
         cx: &mut Context<'_, Self>,
-    ) -> Vec<Stateful<Div>> {
-        let ce_pc = *self.lieux.actuel() == Lieu::CePc;
-        rangs
-            .filter_map(|r| Some((r, self.vue.liste.id(r)?, self.vue.liste.entree(r)?.clone())))
-            .map(|(r, id, e)| self.ligne(r, id, &e, ce_pc, cx))
+    ) -> Vec<AnyElement> {
+        let ce_pc = *self.o.lieux.actuel() == Lieu::CePc;
+        let n = self.o.colonnes;
+        let l = Arc::clone(&self.o.vue.liste);
+        let un = |r: usize| Some((l.id(r)?, Arc::clone(l.entree(r)?)));
+        if self.o.affichage == Affichage::Details {
+            return rangees
+                .filter_map(un)
+                .map(|(id, e)| self.ligne(id, &e, ce_pc, cx).into_any_element())
+                .collect();
+        }
+        rangees
+            .map(|rangee| {
+                let cases = (rangee * n..(rangee + 1) * n).map(|r| {
+                    // La dernière rangée garde ses places vides, pour des cases égales.
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .p(px(1.0))
+                        .children(un(r).map(|(id, e)| self.case(id, &e, cx)))
+                });
+                div()
+                    .w_full()
+                    .h(px(self.o.affichage.case().1))
+                    .pr_4()
+                    .flex()
+                    .children(cases)
+                    .into_any_element()
+            })
             .collect()
     }
 
-    fn ligne(
-        &self,
-        rang: usize,
-        id: u32,
-        e: &Entree,
-        ce_pc: bool,
-        cx: &mut Context<'_, Self>,
-    ) -> Stateful<Div> {
-        let choisi = self.selection.contient(id);
-        let actif = self.selection.actif() == Some(id);
+    /// Fond, bordure et gestes communs à toutes les vues.
+    fn element(&self, id: u32, e: &Entree, cx: &mut Context<'_, Self>) -> Stateful<Div> {
+        let choisi = self.o.selection.contient(id);
+        let actif = self.o.selection.actif() == Some(id);
+        div()
+            .id(("element", id))
+            .aria_selected(choisi)
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(if actif {
+                gpui::rgba(0x7a_a5_ff_80)
+            } else {
+                gpui::rgba(0)
+            })
+            .when(choisi, |d| d.bg(theme::choisi()))
+            .when(!choisi, |d| d.hover(|s| s.bg(theme::survol())))
+            .when(e.est_cache(), |d| d.opacity(0.6))
+            // À l'appui, comme Windows : attendre le relâchement paraît lent.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |f, e: &MouseDownEvent, window, cx| {
+                    let l = &f.o.vue.liste;
+                    // Une rafale a pu déplacer l'élément depuis son dessin.
+                    let Some(rang) = l.rang(id) else { return };
+                    match (e.modifiers.shift, e.modifiers.control) {
+                        (true, _) => f.o.selection.etend(l, rang),
+                        (_, true) => f.o.selection.bascule(l, rang),
+                        _ => f.o.selection.seul(l, rang),
+                    }
+                    window.focus(&f.focus, cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |f, _, _, cx| {
+                    let cible = f.o.vue.liste.rang(id).and_then(|r| f.cible(r));
+                    if let Some(Cible::Lieu(l)) = cible {
+                        f.ouvre_a_cote(l);
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_click(cx.listener(move |f, e: &ClickEvent, _, cx| {
+                if e.click_count() == 2
+                    && let Some(rang) = f.o.vue.liste.rang(id)
+                {
+                    f.ouvre_rang(rang);
+                    cx.notify();
+                }
+            }))
+    }
+
+    fn icone(e: &Entree, k: f32) -> Div {
+        if e.est_dossier() {
+            theme::dossier(k)
+        } else {
+            theme::feuille(e.extension(), k)
+        }
+    }
+
+    fn case(&self, id: u32, e: &Entree, cx: &mut Context<'_, Self>) -> Stateful<Div> {
+        let nom = e.nom.to_string();
+        let d = self
+            .element(id, e, cx)
+            .size_full()
+            .px_2()
+            .flex()
+            .items_center();
+        if self.o.affichage == Affichage::Liste {
+            return d
+                .gap_3()
+                .child(Self::icone(e, 1.0))
+                .child(div().flex_1().min_w_0().truncate().child(nom));
+        }
+        d.flex_col()
+            .pt_2()
+            .gap_2()
+            .child(
+                div()
+                    .h(px(52.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .child(Self::icone(e, 2.6)),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .text_center()
+                    .text_size(px(12.0))
+                    .line_height(px(15.0))
+                    .text_ellipsis()
+                    .line_clamp(2)
+                    .child(nom),
+            )
+    }
+
+    fn ligne(&self, id: u32, e: &Entree, ce_pc: bool, cx: &mut Context<'_, Self>) -> Stateful<Div> {
         let cellule = |l: f32, t: String| {
             div()
                 .w(px(l))
@@ -857,25 +1075,13 @@ impl Fenetre {
         } else {
             taille_lisible(e.taille)
         };
-        div()
-            .id(("ligne", id))
-            .aria_selected(choisi)
-            .h(px(LIGNE))
+        self.element(id, e, cx)
+            .h(px(self.o.affichage.case().1))
             .w_full()
             .pl_1()
             .pr_4()
             .flex()
             .items_center()
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(if actif {
-                gpui::rgba(0x7a_a5_ff_80)
-            } else {
-                gpui::rgba(0)
-            })
-            .when(choisi, |d| d.bg(theme::choisi()))
-            .when(!choisi, |d| d.hover(|s| s.bg(theme::survol())))
-            .when(e.est_cache(), |d| d.opacity(0.6))
             .child(
                 div()
                     .flex_1()
@@ -884,11 +1090,7 @@ impl Fenetre {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(if e.est_dossier() {
-                        theme::dossier()
-                    } else {
-                        theme::feuille(e.extension())
-                    })
+                    .child(Self::icone(e, 1.0))
                     .child(div().flex_1().min_w_0().truncate().child(e.nom.to_string())),
             )
             .when(!ce_pc, |d| {
@@ -896,37 +1098,126 @@ impl Fenetre {
                     .child(cellule(130.0, nature))
             })
             .child(cellule(100.0, taille).text_right())
-            // À l'appui, comme Windows : attendre le relâchement paraît lent.
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |f, e: &MouseDownEvent, window, cx| {
-                    let l = &f.vue.liste;
-                    // Une rafale a pu déplacer la ligne depuis son dessin.
-                    let Some(rang) = l.rang(id) else { return };
-                    match (e.modifiers.shift, e.modifiers.control) {
-                        (true, _) => f.selection.etend(l, rang),
-                        (_, true) => f.selection.bascule(l, rang),
-                        _ => f.selection.seul(l, rang),
-                    }
+    }
+
+    fn barre_d_onglets(&self, cx: &mut Context<'_, Self>) -> Option<impl IntoElement + use<>> {
+        if self.rangs.len() < 2 {
+            return None;
+        }
+        let onglets = (0..self.rangs.len()).map(|i| {
+            let devant = i == self.courant;
+            div()
+                .id(("onglet", i))
+                .h(px(32.0))
+                .flex_1()
+                .min_w(px(110.0))
+                .max_w(px(200.0))
+                .pl_3()
+                .pr_1()
+                .flex()
+                .items_center()
+                .gap_2()
+                .rounded(px(8.0))
+                .when(devant, |d| d.bg(gpui::rgba(0xff_ff_ff_1f)))
+                .when(!devant, |d| {
+                    d.text_color(theme::doux()).hover(|s| s.bg(theme::survol()))
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(self.onglet(i).lieux.actuel().nom()),
+                )
+                .child(
+                    div()
+                        .id(("fermer-onglet", i))
+                        .aria_label("Fermer l'onglet")
+                        .size(px(22.0))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0))
+                        .hover(|s| s.bg(theme::survol()))
+                        .child(theme::glyphe("\u{e711}").text_size(px(8.0)))
+                        .on_click(cx.listener(move |f, _, window, cx| {
+                            f.ferme(i, window);
+                            cx.stop_propagation();
+                            cx.notify();
+                        })),
+                )
+                .on_click(cx.listener(move |f, _, window, cx| {
+                    f.montre(i);
                     window.focus(&f.focus, cx);
-                    cx.stop_propagation();
                     cx.notify();
-                }),
-            )
-            .on_click(cx.listener(move |f, e: &ClickEvent, _, cx| {
-                if e.click_count() == 2 {
-                    let rang = f.vue.liste.rang(id).unwrap_or(rang);
-                    f.ouvre_rang(rang);
+                }))
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |f, _, window, cx| {
+                        f.ferme(i, window);
+                        cx.notify();
+                    }),
+                )
+        });
+        Some(
+            div()
+                .id("onglets")
+                .flex_none()
+                .pt_2()
+                .flex()
+                .gap_1()
+                .overflow_x_scroll()
+                .track_scroll(&self.defilement_onglets)
+                .children(onglets),
+        )
+    }
+
+    /// Les trois façons de montrer le dossier.
+    fn choix_de_vue(&self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
+        let vues = [
+            ("details", "\u{e8fd}", "Détails", Affichage::Details),
+            ("en-liste", "\u{ea37}", "Liste", Affichage::Liste),
+            ("icones", "\u{e80a}", "Icônes", Affichage::Icones),
+        ];
+        let ici = self.o.affichage;
+        div().flex().gap_1().children(vues.map(|(id, g, nom, a)| {
+            div()
+                .id(id)
+                .aria_label(nom)
+                .size(px(30.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.0))
+                .when(a == ici, |d| d.bg(gpui::rgba(0xff_ff_ff_1f)))
+                .when(a != ici, |d| d.hover(|s| s.bg(theme::survol())))
+                .child(theme::glyphe(g).text_size(px(14.0)))
+                .on_click(cx.listener(move |f, _, window, cx| {
+                    f.affiche(a);
+                    window.focus(&f.focus, cx);
                     cx.notify();
-                }
-            }))
+                }))
+        }))
+    }
+
+    /// Cases par rangée pour la largeur actuelle. Garde l'élément actif à l'écran si elle change.
+    fn mesure(&mut self, window: &Window) {
+        // Volet d'accès, marges et ascenseur.
+        let utile = window.viewport_size().width - px(204.0 + 8.0 + 16.0 + 16.0);
+        let n = ((utile / px(self.o.affichage.case().0)) as usize).max(1);
+        if n != self.o.colonnes {
+            self.o.colonnes = n;
+            self.o
+                .defile_a(self.o.rang_actif().unwrap_or(0), ScrollStrategy::Center);
+        }
     }
 
     /// Hauteur de la vue, place et hauteur du curseur. Rien si tout tient.
     fn curseur(&self) -> Option<(Pixels, Pixels, Pixels)> {
-        let etat = self.defilement.0.borrow();
+        let etat = self.o.defilement.0.borrow();
         let vue = etat.base_handle.bounds().size.height;
-        let total = px(LIGNE) * self.vue.liste.len() as f32;
+        let total = px(self.o.affichage.case().1) * self.o.rangees() as f32;
         if vue <= px(0.0) || total <= vue {
             return None;
         }
@@ -939,9 +1230,9 @@ impl Fenetre {
         let Some((vue, _, haut)) = self.curseur() else {
             return;
         };
-        let total = px(LIGNE) * self.vue.liste.len() as f32;
+        let total = px(self.o.affichage.case().1) * self.o.rangees() as f32;
         let part = (y / (vue - haut)).clamp(0.0, 1.0);
-        let etat = self.defilement.0.borrow();
+        let etat = self.o.defilement.0.borrow();
         let x = etat.base_handle.offset().x;
         etat.base_handle.set_offset(point(x, -(total - vue) * part));
     }
@@ -958,7 +1249,7 @@ impl Fenetre {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |f, e: &MouseDownEvent, _, cx| {
-                        let sommet = f.defilement.0.borrow().base_handle.bounds().top();
+                        let sommet = f.o.defilement.0.borrow().base_handle.bounds().top();
                         let y = e.position.y - sommet;
                         // Sur le curseur on le prend, ailleurs il vient sous la souris.
                         let prise = if (place..place + haut).contains(&y) {
@@ -990,7 +1281,7 @@ impl Fenetre {
     }
 
     fn pied(&self) -> impl IntoElement {
-        let l = &self.vue.liste;
+        let l = &self.o.vue.liste;
         let compte = |n: usize| {
             format!(
                 "{} élément{}",
@@ -998,7 +1289,7 @@ impl Fenetre {
                 if n > 1 { "s" } else { "" }
             )
         };
-        let mut texte = if self.filtre.is_empty() {
+        let mut texte = if self.o.filtre.is_empty() {
             compte(l.len())
         } else {
             format!(
@@ -1007,15 +1298,15 @@ impl Fenetre {
                 milliers(l.total as u64)
             )
         };
-        if !self.selection.is_empty() {
-            let n = self.selection.len();
+        if !self.o.selection.is_empty() {
+            let n = self.o.selection.len();
             texte = format!(
                 "{texte}, {} sélectionné{}",
                 milliers(n as u64),
                 if n > 1 { "s" } else { "" }
             );
         }
-        match self.vue.etat {
+        match self.o.vue.etat {
             Etat::EnCours => texte.push_str(", lecture en cours"),
             Etat::NonSuivi => texte.push_str(", F5 pour actualiser"),
             _ => {}
@@ -1031,19 +1322,20 @@ impl Fenetre {
             .text_color(theme::doux())
             .child(texte)
             .children(
-                self.message
+                self.o
+                    .message
                     .clone()
                     .map(|m| div().truncate().text_color(theme::alerte()).child(m)),
             )
     }
 
     fn vide(&self) -> Option<Div> {
-        let texte = match &self.vue.etat {
+        let texte = match &self.o.vue.etat {
             Etat::Erreur(m) => m.clone(),
             Etat::EnCours => return None,
-            _ if !self.vue.liste.is_empty() => return None,
-            _ if !self.filtre.is_empty() => "Aucun nom ne correspond".into(),
-            _ if self.vue.liste.total > 0 => {
+            _ if !self.o.vue.liste.is_empty() => return None,
+            _ if !self.o.filtre.is_empty() => "Aucun nom ne correspond".into(),
+            _ if self.o.vue.liste.total > 0 => {
                 "Seulement des éléments cachés. Ctrl+H les montre".into()
             }
             _ => "Ce dossier est vide".into(),
@@ -1063,9 +1355,10 @@ impl Fenetre {
 
 impl Render for Fenetre {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let nom = self.lieux.actuel().nom();
+        self.mesure(window);
+        let nom = self.o.lieux.actuel().nom();
         window.set_window_title(&nom);
-        let filtre = (self.mode == Mode::Filtre || !self.filtre.is_empty()).then(|| {
+        let filtre = (self.mode == Mode::Filtre || !self.o.filtre.is_empty()).then(|| {
             div()
                 .w(px(220.0))
                 .px_3()
@@ -1077,7 +1370,7 @@ impl Render for Fenetre {
                 } else {
                     div()
                         .truncate()
-                        .child(self.filtre.clone())
+                        .child(self.o.filtre.clone())
                         .into_any_element()
                 })
         });
@@ -1107,7 +1400,7 @@ impl Render for Fenetre {
             .on_mouse_move(cx.listener(|f, e: &MouseMoveEvent, _, cx| {
                 let Some(prise) = f.tire else { return };
                 if e.pressed_button == Some(MouseButton::Left) {
-                    let sommet = f.defilement.0.borrow().base_handle.bounds().top();
+                    let sommet = f.o.defilement.0.borrow().base_handle.bounds().top();
                     f.defile_vers(e.position.y - sommet - prise);
                 } else {
                     f.tire = None;
@@ -1140,6 +1433,7 @@ impl Render for Fenetre {
                             .rounded(px(14.0))
                             .bg(theme::contenu())
                             .px_2()
+                            .children(self.barre_d_onglets(cx))
                             .child(
                                 div()
                                     .h(px(56.0))
@@ -1155,9 +1449,19 @@ impl Render for Fenetre {
                                             .truncate()
                                             .child(nom),
                                     )
-                                    .children(filtre),
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .flex()
+                                            .items_center()
+                                            .gap_3()
+                                            .children(filtre)
+                                            .child(self.choix_de_vue(cx)),
+                                    ),
                             )
-                            .child(self.colonnes(cx))
+                            .when(self.o.affichage == Affichage::Details, |d| {
+                                d.child(self.colonnes(cx))
+                            })
                             .child(
                                 div()
                                     .flex_1()
@@ -1169,7 +1473,7 @@ impl Render for Fenetre {
                                         MouseButton::Left,
                                         cx.listener(|f, _, window, cx| {
                                             // Clic dans le vide.
-                                            f.selection.vide();
+                                            f.o.selection.vide();
                                             window.focus(&f.focus, cx);
                                             cx.notify();
                                         }),
@@ -1177,10 +1481,10 @@ impl Render for Fenetre {
                                     .child(
                                         uniform_list(
                                             "liste",
-                                            self.vue.liste.len(),
-                                            cx.processor(Self::lignes),
+                                            self.o.rangees(),
+                                            cx.processor(Self::rangees),
                                         )
-                                        .track_scroll(&self.defilement)
+                                        .track_scroll(&self.o.defilement)
                                         .size_full(),
                                     )
                                     .children(self.vide())
@@ -1190,6 +1494,15 @@ impl Render for Fenetre {
                     ),
             )
     }
+}
+
+/// Chiffre d'une touche, y compris sur un clavier français où il demande Maj.
+fn chiffre(touche: &str) -> Option<usize> {
+    let c = touche.chars().next()?;
+    "123456789"
+        .find(c)
+        .or_else(|| "&é\"'(-è_ç".chars().position(|x| x == c))
+        .map(|i| i + 1)
 }
 
 fn milliers(n: u64) -> String {
@@ -1228,12 +1541,6 @@ fn taille_lisible(octets: u64) -> String {
     };
     format!("{v:.decimales$} {unite}").replace('.', ",")
 }
-
-/// Les listes passent d'un fil à l'autre.
-const _: fn() = || {
-    fn envoyable<T: Send + Sync>() {}
-    envoyable::<Liste>();
-};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
@@ -1296,12 +1603,12 @@ mod tests {
     }
 
     fn actif(f: &Fenetre) -> Option<String> {
-        let e = f.vue.liste.entree(f.rang_actif()?)?;
+        let e = f.o.vue.liste.entree(f.o.rang_actif()?)?;
         Some(e.nom.to_string())
     }
 
     fn pret(f: &Fenetre, p: &std::path::Path) -> bool {
-        *f.lieux.actuel() == Lieu::Dossier(p.to_owned()) && f.vue.etat == Etat::Pret
+        *f.o.lieux.actuel() == Lieu::Dossier(p.to_owned()) && f.o.vue.etat == Etat::Pret
     }
 
     #[gpui::test]
@@ -1309,9 +1616,10 @@ mod tests {
         cx.executor().allow_parking();
         let b = Banc::new("clavier");
         let depart = b.0.display().to_string();
-        let (f, cx) = cx.add_window_view(|w, cx| Fenetre::new(Some(depart), w, cx));
+        let (f, cx) =
+            cx.add_window_view(|w, cx| Fenetre::new(Depart::Adresse(Some(depart)), w, cx));
         attend(&f, cx, "dossier lu", |f| {
-            pret(f, &b.0) && f.vue.liste.len() == 6
+            pret(f, &b.0) && f.o.vue.liste.len() == 6
         });
 
         // Le dossier d'abord, puis les fichiers dans l'ordre naturel.
@@ -1324,9 +1632,9 @@ mod tests {
             actif(f).as_deref() == Some("delta 10.txt")
         });
         cx.simulate_keystrokes("shift-up shift-up");
-        attend(&f, cx, "trois choisis", |f| f.selection.len() == 3);
+        attend(&f, cx, "trois choisis", |f| f.o.selection.len() == 3);
         cx.simulate_keystrokes("ctrl-a");
-        attend(&f, cx, "tout choisi", |f| f.selection.len() == 6);
+        attend(&f, cx, "tout choisi", |f| f.o.selection.len() == 6);
 
         // Entrer dans un dossier, en ressortir : on retrouve sa place.
         cx.simulate_keystrokes("home enter");
@@ -1344,7 +1652,7 @@ mod tests {
         cx.simulate_keystrokes("end");
         f.update(cx, |f, _| f.trie_par(Cle::Taille));
         attend(&f, cx, "tri par taille", |f| {
-            f.vue
+            f.o.vue
                 .liste
                 .entree(1)
                 .is_some_and(|e| &*e.nom == "alpha.txt")
@@ -1354,10 +1662,10 @@ mod tests {
         // Filtrer, puis revenir.
         cx.simulate_keystrokes("ctrl-f");
         cx.simulate_input("DELTA");
-        attend(&f, cx, "filtré", |f| f.vue.liste.len() == 2);
+        attend(&f, cx, "filtré", |f| f.o.vue.liste.len() == 2);
         cx.simulate_keystrokes("escape");
         attend(&f, cx, "filtre levé", |f| {
-            f.vue.liste.len() == 6 && f.mode == Mode::Liste
+            f.o.vue.liste.len() == 6 && f.mode == Mode::Liste
         });
 
         // Saisir une adresse relative, puis une fausse.
@@ -1369,7 +1677,7 @@ mod tests {
         cx.simulate_input("n'existe pas");
         cx.simulate_keystrokes("enter");
         attend(&f, cx, "message", |f| {
-            f.message.is_some() && pret(f, &b.0.join("Beta"))
+            f.o.message.is_some() && pret(f, &b.0.join("Beta"))
         });
     }
 
@@ -1378,9 +1686,10 @@ mod tests {
         cx.executor().allow_parking();
         let b = Banc::new("frappe");
         let depart = b.0.display().to_string();
-        let (f, cx) = cx.add_window_view(|w, cx| Fenetre::new(Some(depart), w, cx));
+        let (f, cx) =
+            cx.add_window_view(|w, cx| Fenetre::new(Depart::Adresse(Some(depart)), w, cx));
         attend(&f, cx, "dossier lu", |f| {
-            pret(f, &b.0) && f.vue.liste.len() == 6
+            pret(f, &b.0) && f.o.vue.liste.len() == 6
         });
         let touche = |f: &Entity<Fenetre>, cx: &mut VisualTestContext, c: &str| {
             let e = KeyDownEvent {
@@ -1406,6 +1715,85 @@ mod tests {
         attend(&f, cx, "renommé", |f| {
             actif(f).as_deref() == Some("zoulou.txt")
         });
-        assert_eq!(f.read_with(cx, |f, _| f.selection.len()), 1);
+        assert_eq!(f.read_with(cx, |f, _| f.o.selection.len()), 1);
+    }
+
+    #[gpui::test]
+    fn onglets_et_vues(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let b = Banc::new("onglets");
+        let memoire = b.0.join("Beta").join("onglets.txt");
+        let onglets = vec![
+            Souvenir::simple(Lieu::Dossier(b.0.clone())),
+            Souvenir::simple(Lieu::Dossier(b.0.join("Beta"))),
+        ];
+        let d = Depart::Onglets(onglets, 0, memoire.clone());
+        let (f, cx) = cx.add_window_view(|w, cx| Fenetre::new(d, w, cx));
+        attend(&f, cx, "restauré", |f| {
+            pret(f, &b.0) && f.o.vue.liste.len() == 6 && f.rangs.len() == 2
+        });
+        assert!(
+            !f.read_with(cx, |f, _| f.onglet(1).charge),
+            "lu seulement si regardé"
+        );
+
+        // Chaque onglet garde sa sélection et son lieu.
+        cx.simulate_keystrokes("end ctrl-tab");
+        attend(&f, cx, "second", |f| {
+            f.courant == 1 && pret(f, &b.0.join("Beta"))
+        });
+        cx.simulate_keystrokes("ctrl-tab");
+        attend(&f, cx, "retour", |f| {
+            f.courant == 0 && actif(f).as_deref() == Some("delta 10.txt")
+        });
+
+        // Un onglet caché suit son dossier.
+        std::fs::write(b.0.join("Beta").join("nouveau"), "x").unwrap();
+        attend(&f, cx, "onglet caché à jour", |f| {
+            let l = &f.onglet(1).vue.liste;
+            (0..l.len()).any(|i| l.entree(i).is_some_and(|e| &*e.nom == "nouveau"))
+        });
+
+        // Changer de vue garde la sélection ; les flèches suivent la grille.
+        f.update(cx, |f, cx| {
+            f.affiche(Affichage::Icones);
+            cx.notify();
+        });
+        attend(&f, cx, "grille", |f| f.o.colonnes > 1);
+        f.read_with(cx, |f, _| {
+            assert_eq!(actif(f).as_deref(), Some("delta 10.txt"))
+        });
+        cx.simulate_keystrokes("home right");
+        attend(&f, cx, "à droite", |f| {
+            actif(f).as_deref() == Some("alpha.txt")
+        });
+
+        // Nouvel onglet, fermeture, réouverture.
+        cx.simulate_keystrokes("ctrl-t");
+        attend(&f, cx, "troisième", |f| {
+            f.rangs.len() == 3 && f.courant == 1
+        });
+        cx.simulate_keystrokes("ctrl-w");
+        attend(&f, cx, "refermé", |f| {
+            f.rangs.len() == 2 && f.courant == 1 && pret(f, &b.0.join("Beta"))
+        });
+        cx.simulate_keystrokes("ctrl-shift-t");
+        attend(&f, cx, "rouvert", |f| f.rangs.len() == 3 && pret(f, &b.0));
+
+        // Ce qui est écrit est ce qui est ouvert.
+        let voulu = f.read_with(cx, |f, _| {
+            let v: Vec<_> = (0..f.rangs.len()).map(|i| f.onglet(i).souvenir()).collect();
+            (v, f.courant)
+        });
+        attend(&f, cx, "mémoire écrite", |_| {
+            crate::memoire::lit(&memoire) == voulu
+        });
+    }
+
+    #[test]
+    fn chiffres_du_clavier_francais() {
+        assert_eq!(chiffre("4"), Some(4));
+        assert_eq!(chiffre("é"), Some(2));
+        assert_eq!(chiffre("tab"), None);
     }
 }

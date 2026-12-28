@@ -50,37 +50,37 @@ pub(crate) fn glyphe(code: &'static str) -> Div {
 }
 
 /// Dossier ambre, avec une feuille qui dépasse.
-pub(crate) fn dossier() -> Div {
+pub(crate) fn dossier(k: f32) -> Div {
     div()
         .relative()
         .flex_none()
-        .w(px(20.0))
-        .h(px(17.0))
+        .w(px(20.0 * k))
+        .h(px(17.0 * k))
         .child(
             div()
                 .absolute()
-                .w(px(10.0))
-                .h(px(8.0))
-                .rounded(px(2.5))
+                .w(px(10.0 * k))
+                .h(px(8.0 * k))
+                .rounded(px(2.5 * k))
                 .bg(rgb(0xe0_8a_1e)),
         )
         .child(
             div()
                 .absolute()
-                .top(px(2.0))
-                .left(px(2.0))
-                .w(px(16.0))
-                .h(px(6.0))
-                .rounded(px(1.5))
+                .top(px(2.0 * k))
+                .left(px(2.0 * k))
+                .w(px(16.0 * k))
+                .h(px(6.0 * k))
+                .rounded(px(1.5 * k))
                 .bg(rgb(0xff_f4_de)),
         )
         .child(
             div()
                 .absolute()
-                .top(px(4.0))
+                .top(px(4.0 * k))
                 .size_full()
-                .h(px(13.0))
-                .rounded(px(3.0))
+                .h(px(13.0 * k))
+                .rounded(px(3.0 * k))
                 .bg(linear_gradient(
                     180.0,
                     linear_color_stop(rgb(0xff_d5_84), 0.0),
@@ -90,7 +90,7 @@ pub(crate) fn dossier() -> Div {
 }
 
 /// Feuille teintée selon la famille du fichier.
-pub(crate) fn feuille(extension: &str) -> Div {
+pub(crate) fn feuille(extension: &str, k: f32) -> Div {
     let e = extension.to_ascii_lowercase();
     let teinte = match e.as_str() {
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "bmp" | "svg" | "ico" => 0xf0_6a_8b,
@@ -104,16 +104,27 @@ pub(crate) fn feuille(extension: &str) -> Div {
         "exe" | "msi" | "dll" | "bat" | "cmd" | "ps1" => 0x5a_67_85,
         _ => 0x9f_b0_d4,
     };
-    div().flex_none().w(px(20.0)).flex().justify_center().child(
-        div()
-            .w(px(14.0))
-            .h(px(18.0))
-            .rounded(px(3.0))
-            .bg(rgb(0xee_f2_fb))
-            .flex()
-            .items_end()
-            .child(div().w_full().h(px(7.0)).rounded_b(px(3.0)).bg(rgb(teinte))),
-    )
+    div()
+        .flex_none()
+        .w(px(20.0 * k))
+        .flex()
+        .justify_center()
+        .child(
+            div()
+                .w(px(14.0 * k))
+                .h(px(18.0 * k))
+                .rounded(px(3.0 * k))
+                .bg(rgb(0xee_f2_fb))
+                .flex()
+                .items_end()
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(7.0 * k))
+                        .rounded_b(px(3.0 * k))
+                        .bg(rgb(teinte)),
+                ),
+        )
 }
 
 pub(crate) fn gras(d: Div) -> Div {

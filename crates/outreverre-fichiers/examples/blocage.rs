@@ -113,8 +113,10 @@ fn main() {
     let dossier = args.next().expect("dossier attendu");
     let captures = args.next().expect("dossier des captures attendu");
     let depart = Instant::now();
+    // « - » : pas de dossier, le programme rouvre les onglets retenus sous LOCALAPPDATA.
+    let dossier = Some(dossier).filter(|d| d.as_os_str() != "-");
     let mut enfant = Command::new(programme)
-        .arg(dossier)
+        .args(dossier)
         .arg("--sans-focus")
         .spawn()
         .unwrap();
