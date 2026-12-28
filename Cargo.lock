@@ -3556,6 +3556,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "prototype-session"
+version = "0.0.0"
+dependencies = [
+ "windows 0.101.0",
+]
+
+[[package]]
 name = "prototype-verre"
 version = "0.0.0"
 dependencies = [
