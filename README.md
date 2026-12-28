@@ -25,12 +25,12 @@ Outreverre veut remplacer `explorer.exe` en entier : barre des tâches, menu Dé
 |---|---|
 | Fenêtre | Outreverre remplace seulement les fenêtres de fichiers |
 | Compagnon | Outreverre affiche sa barre et son menu Démarrer, `explorer.exe` reste derrière |
-| Session | `explorer.exe` ne démarre plus. Seulement si les premiers prototypes montrent que c'est viable |
+| Session | `explorer.exe` ne démarre plus. Jugé viable en machine virtuelle, [sous conditions](docs/ADR/0006-retour-a-l-explorateur.md) |
 
 ## Où en est-on
 
-- [ ] Phase 0 : lever les risques techniques, en machine virtuelle
-- [ ] Phase 1 : parcourir les fichiers
+- [x] Phase 0 : lever les risques techniques, en machine virtuelle
+- [ ] Phase 1 : parcourir les fichiers (en cours)
 - [ ] Phase 2 : copier, déplacer, supprimer sans perte
 - [ ] Phase 3 : barre et menu Démarrer en mode Compagnon
 - [ ] Phase 4 : fidélité à l'Explorateur

@@ -7,5 +7,34 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+outreverre-core = { path = "../outreverre-core" }
+outreverre-shell = { path = "../outreverre-shell" }
+
+# Interface. Versions figées : GPUI change son API entre deux versions 0.x.
+gpui = { version = "=0.3.0", default-features = false, features = ["windows-manifest"] }
+gpui_platform = { version = "=0.3.0", default-features = false }
+# Passe les listes des fils de lecture à l'interface. Déjà dans l'arbre de GPUI.
+async-channel = "2"
+# Déplace le curseur d'un caractère visible à la fois. Déjà dans l'arbre de GPUI.
+unicode-segmentation = "1"
+
+# Mesure des blocages, vue de l'extérieur du processus.
+[target.'cfg(windows)'.dev-dependencies.windows]
+version = "0.101"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_Xps",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+# Écrit les captures de la fenêtre pendant la mesure.
+[target.'cfg(windows)'.dev-dependencies]
+png = "0.18"
+# Rejoue le clavier dans une fenêtre simulée.
+gpui = { version = "=0.3.0", default-features = false, features = ["test-support"] }
+
 [lints]
 workspace = true

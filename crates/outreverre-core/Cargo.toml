@@ -7,5 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[dev-dependencies]
+# Tests par propriétés sur le tri et la sélection, demandés par la méthode du projet.
+proptest = { version = "1", default-features = false, features = ["std"] }
+
 [lints]
 workspace = true
