@@ -5,6 +5,8 @@
 //! - `garde <journal> [options de la barre]` : le shell de la session, qui surveille la barre.
 //! - `active <journal> <identifiant>` : ouvre une application UWP.
 #![allow(unsafe_code)]
+// Un shell n'ouvre pas de console.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
 mod barre;
@@ -38,10 +40,14 @@ fn main() {
                 journal::note("BARRE bloquée exprès, sans fenêtre");
                 std::thread::sleep(Duration::from_secs(3600));
             }
-            let ms = reste
-                .iter()
-                .position(|a| a == "--plante")
-                .and_then(|n| reste.get(n + 1)?.parse().ok());
+            let nombre = |nom: &str| {
+                let n = reste.iter().position(|a| a == nom)?;
+                reste.get(n + 1)?.parse::<u32>().ok()
+            };
+            if let Some(p) = nombre("--parent") {
+                garde::surveille_le_surveillant(p);
+            }
+            let ms = nombre("--plante").map(u64::from);
             if let Some(ms) = ms {
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_millis(ms));

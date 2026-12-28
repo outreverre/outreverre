@@ -8,11 +8,13 @@ use std::{
 
 use windows::{
     Win32::{
+        Foundation::{CloseHandle, LPARAM, WPARAM},
         System::Registry::{
             HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW,
             RegSetKeyValueW,
         },
-        UI::WindowsAndMessaging::{FindWindowW, IsWindowVisible},
+        System::Threading::{INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
+        UI::WindowsAndMessaging::{FindWindowW, IsWindowVisible, PostMessageW, WM_CLOSE},
     },
     core::{PCWSTR, w},
 };
@@ -105,6 +107,28 @@ fn rend_la_main(raison: &str) {
     note("GARDE barre de l'Explorateur : TOUJOURS ABSENTE après 60 s");
 }
 
+/// Dans la barre : si le surveillant meurt, Winlogon ne le relance pas. La barre rend alors la main.
+pub(crate) fn surveille_le_surveillant(processus: u32) {
+    std::thread::spawn(move || {
+        // SAFETY: descripteur ouvert ici, attendu puis refermé une seule fois.
+        unsafe {
+            let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE, false, processus) else {
+                note("BARRE surveillant introuvable");
+                return;
+            };
+            WaitForSingleObject(p, INFINITE);
+            let _ = CloseHandle(p);
+            // L'Explorateur ne prend la barre que si la nôtre n'existe plus.
+            if let Ok(f) = FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) {
+                let _ = PostMessageW(Some(f), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        rend_la_main("le surveillant est mort");
+        std::process::exit(1);
+    });
+}
+
 /// Lance la barre avec `arguments` et la relance tant qu'elle ne plante pas trop.
 pub(crate) fn surveille(arguments: &[String]) {
     let Ok(exe) = std::env::current_exe() else {
@@ -114,7 +138,11 @@ pub(crate) fn surveille(arguments: &[String]) {
     let mut suivi = Suivi::default();
     loop {
         let debut = Instant::now();
-        let mut barre = match Command::new(&exe).args(arguments).spawn() {
+        let mut barre = match Command::new(&exe)
+            .args(arguments)
+            .args(["--parent", &std::process::id().to_string()])
+            .spawn()
+        {
             Ok(p) => p,
             Err(e) => {
                 rend_la_main(&format!("la barre ne se lance pas : {e}"));

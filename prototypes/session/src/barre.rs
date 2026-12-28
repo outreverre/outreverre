@@ -19,7 +19,7 @@ use windows::{
             WindowsAndMessaging::{
                 AllowSetForegroundWindow, ChangeWindowMessageFilterEx, CopyIcon, CreateWindowExW,
                 DI_NORMAL, DefWindowProcW, DestroyIcon, DispatchMessageW, DrawIconEx,
-                GetClientRect, GetCursorPos, GetMessageW, GetSystemMetrics,
+                GetClientRect, GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowRect,
                 GetWindowThreadProcessId, HICON, HWND_BROADCAST, IsWindow, MA_NOACTIVATE, MSG,
                 MSGFLT_ALLOW, PostMessageW, RegisterClassW, RegisterWindowMessageW, SM_CXSCREEN,
                 SM_CYSCREEN, SW_SHOWNOACTIVATE, SendNotifyMessageW, SetTimer, ShowWindow,
@@ -168,6 +168,28 @@ fn traite(d: &Demande) -> bool {
     })
 }
 
+/// Coin haut gauche, puis taille, en pixels de l'écran, dans un seul entier.
+fn place(f: HWND, q: &zone::Place) -> Option<isize> {
+    let rang = ICONES.with_borrow(|icones| {
+        icones
+            .iter()
+            .filter(|i| !i.cachee)
+            .position(|i| match (i.guid, q.guid) {
+                (Some(a), Some(b)) => a == b,
+                _ => i.fenetre == q.fenetre && i.id == q.id,
+            })
+    })?;
+    let mut r = RECT::default();
+    // SAFETY: `r` vit pendant l'appel, `f` est notre fenêtre.
+    unsafe { GetWindowRect(f, &raw mut r) }.ok()?;
+    let (x, y) = match q.partie {
+        1 => (r.left + 8 + i32::try_from(rang).ok()? * PAS, r.top),
+        2 => (PAS, HAUTEUR),
+        _ => return None,
+    };
+    isize::try_from((y & 0xFFFF) << 16 | (x & 0xFFFF)).ok()
+}
+
 /// Rend un clic à l'application, dans le format de la version qu'elle a demandée.
 fn rend_le_clic(x: i32, message: u32) {
     let rang = usize::try_from((x - 8) / PAS).unwrap_or(usize::MAX);
@@ -259,9 +281,17 @@ extern "system" fn procedure(f: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let _ = unsafe { InvalidateRect(Some(f), None, false) };
                 return LRESULT(isize::from(ok));
             }
+            // Où est mon icône ? Demandé par `Shell_NotifyIconGetRect` pour placer un menu.
+            if genre == 3
+                && let Some(v) = zone::lit_place(&octets).and_then(|q| place(f, &q))
+            {
+                note(&format!("PLACE demandée {octets:02x?}, réponse {v:#x}"));
+                return LRESULT(v);
+            }
             note(&format!(
-                "COPYDATA genre {genre}, {} octets, non traité",
-                octets.len()
+                "COPYDATA genre {genre}, {} octets, non traité : {:02x?}",
+                octets.len(),
+                octets.get(..64).unwrap_or(&octets)
             ));
             LRESULT(0)
         }

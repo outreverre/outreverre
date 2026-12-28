@@ -90,6 +90,29 @@ pub(crate) fn lit(octets: &[u8]) -> Option<Demande> {
     })
 }
 
+/// Demande de la place d'une icône à l'écran.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Place {
+    /// 1 pour le coin haut gauche, 2 pour la taille.
+    pub(crate) partie: u32,
+    pub(crate) fenetre: u32,
+    pub(crate) id: u32,
+    pub(crate) guid: Option<[u8; 16]>,
+}
+
+pub(crate) fn lit_place(octets: &[u8]) -> Option<Place> {
+    if u32_a(octets, 0)? != SIGNATURE {
+        return None;
+    }
+    let guid: [u8; 16] = octets.get(24..40)?.try_into().ok()?;
+    Some(Place {
+        partie: u32_a(octets, 4)?,
+        fenetre: u32_a(octets, 16)?,
+        id: u32_a(octets, 20)?,
+        guid: (guid != [0; 16]).then_some(guid),
+    })
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
