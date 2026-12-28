@@ -1,0 +1,26 @@
+Ouverture de 2 barres : focus gardé
+
+Placement par GPUI
+  barre 1 : (-8, 980) 1936 x 56 ; attendu (0, 984) 1920 x 48 ; ÉCART ; écran 96 ppp, fenêtre 96 ppp, GPUI 100 % ; au-dessus : true
+  barre 2 : (-1, -100) 1936 x 56 ; attendu (7, -96) 1920 x 48 ; ÉCART ; écran 96 ppp, fenêtre 96 ppp, GPUI 100 % ; au-dessus : true
+
+Vrai clic au centre de la barre
+  GPUI seul : clic reçu, focus VOLÉ
+  barre 1 : arrêt, une fenêtre couvre la barre
+  avec WS_EX_NOACTIVATE, barre 1 : 7 clics reçus sans perte de focus sur 7 (style posé : true)
+  barre 2 : arrêt, une fenêtre couvre la barre
+  avec WS_EX_NOACTIVATE, barre 2 : 0 clics reçus sans perte de focus sur 0 (style posé : true)
+
+Placement après correction (WS_POPUP et SetWindowPos)
+  barre 1 : (0, 984) 1920 x 48 ; attendu (0, 984) 1920 x 48 ; exact ; écran 96 ppp, fenêtre 96 ppp, GPUI 100 % ; au-dessus : true
+  barre 2 : (7, -96) 1920 x 48 ; attendu (7, -96) 1920 x 48 ; exact ; écran 96 ppp, fenêtre 96 ppp, GPUI 100 % ; au-dessus : true
+
+Repos, 20 s : 0 image redessinée, 203.1 ms de processeur, 62 Mo privés, 65 Mo en mémoire
+
+Changement d'échelle simulé (WM_DPICHANGED envoyé à la dernière barre)
+  125 % : (7, -108) 1920 x 60 ; voulu (7, -108) 1920 x 60 ; exact ; GPUI 125 %
+  150 % : (7, -120) 1920 x 72 ; voulu (7, -120) 1920 x 72 ; exact ; GPUI 150 %
+  100 % : (7, -96) 1920 x 48 ; voulu (7, -96) 1920 x 48 ; exact ; GPUI 100 %
+  les autres barres après ces changements :
+  barre 1 : (0, 984) 1920 x 48 ; attendu (0, 984) 1920 x 48 ; exact ; écran 96 ppp, fenêtre 96 ppp, GPUI 100 % ; au-dessus : true
+  barre 2 : (7, -96) 1920 x 48 ; attendu (7, -96) 1920 x 48 ; exact ; écran 96 ppp, fenêtre 96 ppp, GPUI 100 % ; au-dessus : true

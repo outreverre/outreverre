@@ -1,0 +1,12 @@
+Préparation de Direct3D et des nuanceurs, une fois : 354 ms
+Écran 1 à 125 % : prise 47.3 ms, dessin et pose 5.9 ms
+Focus après l'ouverture : gardé
+
+Écran 1
+  barre 1 : (0, 960) 1920 x 60 ; attendu (0, 960) 1920 x 60 ; exact ; écran 120 ppp, fenêtre 120 ppp, GPUI 125 % ; au-dessus : true
+  verre remonté de force, sans lien : barre RECOUVERTE
+  verre remonté de force, verre propriétaire de la barre : barre au-dessus
+  clic dans l'ombre, hors de la barre : traverse le verre
+  10 clics reçus sans perte de focus sur 10
+
+Repos, 20 s : 0 image GPUI redessinée, verre présenté une seule fois, 125.0 ms de processeur, 97 Mo privés, 104 Mo en mémoire
