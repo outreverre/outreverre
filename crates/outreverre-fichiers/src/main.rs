@@ -25,6 +25,8 @@ mod saisie;
 #[cfg(windows)]
 mod theme;
 #[cfg(windows)]
+mod types;
+#[cfg(windows)]
 mod verre;
 
 #[cfg(windows)]

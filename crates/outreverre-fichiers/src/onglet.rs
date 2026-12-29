@@ -4,7 +4,7 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use async_channel::Sender;
 use gpui::{ScrollStrategy, UniformListScrollHandle};
-use outreverre_core::{Adresse, Entree, Historique, Modele, Selection, Tri};
+use outreverre_core::{Adresse, Entree, Groupes, Historique, Modele, Selection, Tri};
 use outreverre_shell::{
     Dossier, Etat, Lieu, Source, Vue, hote,
     lieux::{self, Cible, Disque},
@@ -32,6 +32,8 @@ pub(crate) enum Nouvelle {
     Icone(Cle, Recue),
     Proprietes(colonnes::Cle, Valeurs),
     Verre(verre::Recu),
+    /// Extension, et nom que Windows donne à ce type.
+    Types(Vec<(String, Option<String>)>),
 }
 
 /// Ce que contient Ce PC.
@@ -103,6 +105,8 @@ pub(crate) struct Souvenir {
     pub(crate) lieu: Lieu,
     pub(crate) tri: Tri,
     pub(crate) affichage: Affichage,
+    /// La liste est coupée en groupes, en vue détails.
+    pub(crate) groupe: bool,
 }
 
 impl Souvenir {
@@ -111,6 +115,7 @@ impl Souvenir {
             lieu,
             tri: Tri::default(),
             affichage: Affichage::default(),
+            groupe: false,
         }
     }
 }
@@ -129,6 +134,8 @@ pub(crate) struct Onglet {
     pub(crate) caches: bool,
     pub(crate) filtre: String,
     pub(crate) affichage: Affichage,
+    /// La liste est coupée en groupes, en vue détails.
+    pub(crate) groupe: bool,
     /// Cases par rangée, tenu à jour par le dessin.
     pub(crate) colonnes: usize,
     pub(crate) defilement: UniformListScrollHandle,
@@ -146,6 +153,7 @@ impl Onglet {
             dossier: None,
             vue: Vue {
                 liste: Arc::default(),
+                groupes: Arc::default(),
                 etat: Etat::EnCours,
             },
             genre: Genre::default(),
@@ -155,6 +163,7 @@ impl Onglet {
             caches,
             filtre: String::new(),
             affichage: s.affichage,
+            groupe: s.groupe,
             colonnes: 1,
             defilement: UniformListScrollHandle::new(),
             frappe: (String::new(), None),
@@ -168,16 +177,28 @@ impl Onglet {
             lieu: self.lieux.actuel().clone(),
             tri: self.tri,
             affichage: self.affichage,
+            groupe: self.groupe,
         }
     }
 
+    /// Les groupes montrés : la vue détails est la seule à en avoir.
+    pub(crate) fn groupes(&self) -> Option<&Arc<Groupes>> {
+        let g = &self.vue.groupes;
+        (self.affichage == Affichage::Details && g.titres() > 0).then_some(g)
+    }
+
     pub(crate) fn rangees(&self) -> usize {
-        self.vue.liste.len().div_ceil(self.colonnes)
+        let titres = self.groupes().map_or(0, |g| g.titres());
+        self.vue.liste.len().div_ceil(self.colonnes) + titres
     }
 
     pub(crate) fn defile_a(&self, rang: usize, comment: ScrollStrategy) {
-        self.defilement
-            .scroll_to_item(rang / self.colonnes, comment);
+        let ligne = match self.groupes() {
+            // Le premier élément amène son titre avec lui.
+            Some(g) if rang > 0 => g.ligne(rang),
+            _ => rang / self.colonnes,
+        };
+        self.defilement.scroll_to_item(ligne, comment);
     }
 
     pub(crate) fn rang_actif(&self) -> Option<usize> {
@@ -228,6 +249,7 @@ impl Onglet {
         }
         self.recoit(Vue {
             liste: Arc::new(m.liste()),
+            groupes: Arc::default(),
             etat: Etat::Pret,
         });
     }
@@ -243,6 +265,7 @@ impl Onglet {
         self.frappe.0.clear();
         self.vue = Vue {
             liste: Arc::default(),
+            groupes: Arc::default(),
             etat: Etat::EnCours,
         };
         self.defilement.scroll_to_item(0, ScrollStrategy::Top);
@@ -262,7 +285,12 @@ impl Onglet {
             let _ = envoi.send_blocking(Nouvelle::Vue(numero, v));
         });
         match d {
-            Ok(d) => self.dossier = Some(d),
+            Ok(d) => {
+                if self.groupe {
+                    d.groupe(true);
+                }
+                self.dossier = Some(d);
+            }
             Err(e) => self.vue.etat = Etat::Erreur(e.to_string()),
         }
     }

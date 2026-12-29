@@ -10,7 +10,10 @@ use windows::{
             DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, LCMAP_SORTKEY, LCMapStringEx,
             NORM_IGNORECASE, SORT_DIGITSASNUMBERS, TIME_NOSECONDS,
         },
-        System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTimeEx},
+        System::{
+            SystemInformation::GetSystemTimeAsFileTime,
+            Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTimeEx},
+        },
     },
     core::PCWSTR,
 };
@@ -116,6 +119,23 @@ pub fn date_courte(centaines_ns: i64) -> String {
         String::from_utf16_lossy(t.get(..n).unwrap_or_default())
     };
     format!("{} {}", texte(&jour, j), texte(&heure, h))
+}
+
+/// Maintenant, et l'écart entre l'heure locale et l'heure universelle, en centaines de nanosecondes.
+#[must_use]
+pub fn maintenant() -> (i64, i64) {
+    let valeur = |f: FILETIME| i64::from(f.dwHighDateTime) << 32 | i64::from(f.dwLowDateTime);
+    // SAFETY: structures locales.
+    unsafe {
+        let ft = GetSystemTimeAsFileTime();
+        let (mut utc, mut local) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+        let mut ft_local = FILETIME::default();
+        let ecart = FileTimeToSystemTime(&ft, &mut utc)
+            .and_then(|()| SystemTimeToTzSpecificLocalTimeEx(None, &utc, &mut local))
+            .and_then(|()| SystemTimeToFileTime(&local, &mut ft_local))
+            .map_or(0, |()| valeur(ft_local) - valeur(ft));
+        (valeur(ft), ecart)
+    }
 }
 
 #[cfg(test)]

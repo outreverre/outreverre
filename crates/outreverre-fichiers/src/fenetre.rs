@@ -16,7 +16,7 @@ use gpui::{
     ScrollHandle, ScrollStrategy, Stateful, Subscription, TitlebarOptions, Window, WindowBounds,
     WindowControlArea, WindowOptions, div, img, point, prelude::*, px, size, uniform_list,
 };
-use outreverre_core::{Adresse, Cle, Entree, Sens, Tri};
+use outreverre_core::{Adresse, Cle, Entree, Groupe, Ligne, Sens, Tri};
 use outreverre_shell::{
     Etat, Lieu, hote,
     lieux::{self, Cible},
@@ -30,6 +30,7 @@ use crate::{
     onglet::{Affichage, Nouvelle, Onglet, Poste, Souvenir, ailleurs, lit_acces, lit_ce_pc},
     saisie::{Geste, Saisie},
     theme,
+    types::Types,
     verre::Verre,
 };
 
@@ -70,6 +71,7 @@ struct Fenetre {
     verre: Verre,
     icones: Icones,
     proprietes: Proprietes,
+    types: Types,
     /// Colonnes ajoutées aux détails, si la fenêtre est assez large.
     extra: Genre,
     envoi: Sender<Nouvelle>,
@@ -172,6 +174,7 @@ impl Fenetre {
             verre: Verre::default(),
             icones: icones::icones(envoi.clone()),
             proprietes: colonnes::proprietes(envoi.clone()),
+            types: Types::default(),
             extra: Genre::General,
             envoi,
             _abonnements: vec![abonnement, bouge, active],
@@ -217,6 +220,7 @@ impl Fenetre {
             Nouvelle::Proprietes(c, v) => {
                 self.proprietes.recoit(c, v, 0);
             }
+            Nouvelle::Types(v) => self.types.recoit(v),
             Nouvelle::Acces(p) => self.acces = p,
             Nouvelle::Verre(r) => {
                 self.verre.recoit(r, cx);
@@ -457,6 +461,16 @@ impl Fenetre {
         self.note();
     }
 
+    /// Les groupes ne se voient qu'en détails : les demander y mène.
+    fn groupe(&mut self) {
+        self.o.groupe = !(self.o.groupe && self.o.affichage == Affichage::Details);
+        self.o.affichage = Affichage::Details;
+        self.note();
+        if let Some(d) = &self.o.dossier {
+            d.groupe(self.o.groupe);
+        }
+    }
+
     fn trie_par(&mut self, cle: Cle) {
         let sens = match (self.o.tri.cle == cle, self.o.tri.sens) {
             (true, Sens::Croissant) => Sens::Decroissant,
@@ -562,6 +576,7 @@ impl Fenetre {
                     d.montre_les_caches(self.o.caches);
                 }
             }
+            ("g", true, false) => self.groupe(),
             ("n", true, false) => {
                 let ici = Some(self.o.lieux.actuel().adresse());
                 cx.defer(move |cx| ouvre(Depart::Adresse(ici), true, cx));
@@ -986,7 +1001,7 @@ impl Fenetre {
             .when(!ce_pc, |d| {
                 d.child(colonne("modifie", "Modifié le", Cle::Modifie).w(px(150.0)))
                     .when(extra.is_empty(), |d| {
-                        d.child(colonne("type", "Type", Cle::Type).w(px(130.0)))
+                        d.child(colonne("type", "Type", Cle::Type).w(px(180.0)))
                     })
                     .children(extra.iter().map(fixe))
             })
@@ -1010,9 +1025,15 @@ impl Fenetre {
         let un = |r: usize| Some((l.id(r)?, Arc::clone(l.entree(r)?)));
         let hauteur = self.o.affichage.case().1;
         let v: Vec<_> = if self.o.affichage == Affichage::Details {
+            let groupes = self.o.groupes().cloned().unwrap_or_default();
             rangees
-                .filter_map(un)
-                .map(|(id, e)| self.ligne(id, &e, ce_pc, window, cx).into_any_element())
+                .filter_map(|n| match groupes.contenu(n) {
+                    Ligne::Titre(g, combien) => Some(self.titre(g, combien)),
+                    Ligne::Rang(r) => {
+                        let (id, e) = un(r)?;
+                        Some(self.ligne(id, &e, ce_pc, window, cx).into_any_element())
+                    }
+                })
                 .collect()
         } else {
             rangees
@@ -1037,7 +1058,29 @@ impl Fenetre {
         };
         self.icones.demande();
         self.proprietes.demande();
+        self.types.demande(&self.envoi);
         v
+    }
+
+    /// Titre d'un groupe, et le nombre de ses éléments.
+    fn titre(&self, g: &Groupe, combien: usize) -> AnyElement {
+        div()
+            .w_full()
+            .h(px(self.o.affichage.case().1))
+            .pl_3()
+            .pr_4()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(theme::gras(div()).child(self.types.titre(g)))
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(theme::doux())
+                    .child(milliers(combien as u64)),
+            )
+            .child(div().flex_1().h(px(1.0)).bg(theme::trait_fin()))
+            .into_any_element()
     }
 
     /// Fond, bordure et gestes communs à toutes les vues.
@@ -1185,8 +1228,7 @@ impl Fenetre {
         };
         let nature = match e.extension() {
             _ if e.est_dossier() => "Dossier".to_owned(),
-            "" => "Fichier".to_owned(),
-            x => format!("Fichier {}", x.to_uppercase()),
+            x => self.types.nom(x),
         };
         let taille = if e.est_dossier() && !ce_pc || ce_pc && e.taille == 0 {
             String::new()
@@ -1213,7 +1255,7 @@ impl Fenetre {
             )
             .when(!ce_pc, |d| {
                 d.child(cellule(150.0, date_courte(e.modifie)))
-                    .when(extra.is_empty(), |d| d.child(cellule(130.0, nature)))
+                    .when(extra.is_empty(), |d| d.child(cellule(180.0, nature)))
                     .children(extra.iter().enumerate().map(|(i, c)| {
                         let v = valeurs.as_ref().and_then(|v| v.get(i));
                         cellule(c.1, v.cloned().unwrap_or_default())
@@ -1295,7 +1337,7 @@ impl Fenetre {
         )
     }
 
-    /// Les trois façons de montrer le dossier.
+    /// Les groupes, puis les façons de montrer le dossier.
     fn choix_de_vue(&self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
         let vues = [
             ("details", "\u{e8fd}", "Détails", Affichage::Details),
@@ -1309,7 +1351,8 @@ impl Fenetre {
             ),
         ];
         let ici = self.o.affichage;
-        div().flex().gap_1().children(vues.map(|(id, g, nom, a)| {
+        let groupe = self.o.groupe && ici == Affichage::Details;
+        let bouton = |id: &'static str, g, nom: &'static str, devant: bool| {
             div()
                 .id(id)
                 .aria_label(nom)
@@ -1318,15 +1361,29 @@ impl Fenetre {
                 .items_center()
                 .justify_center()
                 .rounded(px(8.0))
-                .when(a == ici, |d| d.bg(theme::courant()))
-                .when(a != ici, |d| d.hover(|s| s.bg(theme::survol())))
+                .when(devant, |d| d.bg(theme::courant()))
+                .when(!devant, |d| d.hover(|s| s.bg(theme::survol())))
                 .child(theme::glyphe(g).text_size(px(14.0)))
-                .on_click(cx.listener(move |f, _, window, cx| {
+        };
+        div()
+            .flex()
+            .gap_1()
+            .child(
+                bouton("grouper", "\u{f168}", "Grouper", groupe).on_click(cx.listener(
+                    |f, _, window, cx| {
+                        f.groupe();
+                        window.focus(&f.focus, cx);
+                        cx.notify();
+                    },
+                )),
+            )
+            .children(vues.map(|(id, g, nom, a)| {
+                bouton(id, g, nom, a == ici).on_click(cx.listener(move |f, _, window, cx| {
                     f.affiche(a);
                     window.focus(&f.focus, cx);
                     cx.notify();
                 }))
-        }))
+            }))
     }
 
     /// Cases par rangée pour la largeur actuelle. Garde l'élément actif à l'écran si elle change.
@@ -1939,6 +1996,33 @@ mod tests {
         attend(&f, cx, "mémoire écrite", |_| {
             crate::memoire::lit(&memoire) == voulu
         });
+    }
+
+    #[gpui::test]
+    fn groupes_au_clavier(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let b = Banc::new("groupes");
+        let depart = b.0.display().to_string();
+        let (f, cx) =
+            cx.add_window_view(|w, cx| Fenetre::new(Depart::Adresse(Some(depart)), w, cx));
+        attend(&f, cx, "dossier lu", |f| {
+            pret(f, &b.0) && f.o.vue.liste.len() == 6
+        });
+        cx.simulate_keystrokes("end ctrl-g");
+        // Dossiers, A, B, C et D : une ligne de titre chacun.
+        attend(&f, cx, "groupé", |f| {
+            f.o.groupes().is_some_and(|g| g.titres() == 5) && f.o.rangees() == 11
+        });
+        f.read_with(cx, |f, _| {
+            assert_eq!(actif(f).as_deref(), Some("delta 10.txt"));
+        });
+        // Les flèches passent par-dessus les titres.
+        cx.simulate_keystrokes("home down");
+        attend(&f, cx, "sous le titre suivant", |f| {
+            actif(f).as_deref() == Some("alpha.txt")
+        });
+        cx.simulate_keystrokes("ctrl-g");
+        attend(&f, cx, "dégroupé", |f| f.o.rangees() == 6);
     }
 
     #[test]

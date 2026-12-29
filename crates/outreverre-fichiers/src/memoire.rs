@@ -42,7 +42,8 @@ fn ecrit(onglets: &[Souvenir], courant: usize) -> String {
         };
         let ici = if i == courant { '*' } else { ' ' };
         // Une tabulation est interdite dans un nom Windows.
-        format!("{ici}{cle}{sens}{vue}\t{chemin}\n")
+        let groupe = if s.groupe { "g" } else { "" };
+        format!("{ici}{cle}{sens}{vue}{groupe}\t{chemin}\n")
     };
     onglets.iter().enumerate().map(ligne).collect()
 }
@@ -76,7 +77,7 @@ fn comprend(texte: &str) -> (Vec<Souvenir>, usize) {
             continue;
         };
         let m: Vec<char> = marques.chars().collect();
-        let &[ici, cle, sens, vue] = m.as_slice() else {
+        let &[ici, cle, sens, vue, ref reste @ ..] = m.as_slice() else {
             continue;
         };
         if ici == '*' {
@@ -103,6 +104,7 @@ fn comprend(texte: &str) -> (Vec<Souvenir>, usize) {
                 'v' => Affichage::Vignettes,
                 _ => Affichage::Details,
             },
+            groupe: reste.contains(&'g'),
         });
     }
     (v, courant)
@@ -177,6 +179,7 @@ mod tests {
                 } else {
                     Affichage::Liste
                 },
+                groupe: i % 4 == 0,
             })
             .collect();
         assert_eq!(comprend(&ecrit(&onglets, 31)), (onglets, 31));

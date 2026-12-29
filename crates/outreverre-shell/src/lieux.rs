@@ -7,7 +7,9 @@ use outreverre_ipc::Element;
 use windows::{
     Win32::{
         Foundation::HWND,
-        Storage::FileSystem::{GetDiskFreeSpaceExW, GetLogicalDrives, GetVolumeInformationW},
+        Storage::FileSystem::{
+            FILE_ATTRIBUTE_NORMAL, GetDiskFreeSpaceExW, GetLogicalDrives, GetVolumeInformationW,
+        },
         System::{
             Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize},
             Environment::ExpandEnvironmentStringsW,
@@ -18,7 +20,8 @@ use windows::{
                 FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures,
                 FOLDERID_Profile, FOLDERID_Videos, IShellItem, KF_FLAG_DEFAULT,
                 SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHCreateItemFromParsingName,
-                SHELLEXECUTEINFOW, SHGetKnownFolderPath, SIGDN_NORMALDISPLAY, ShellExecuteExW,
+                SHELLEXECUTEINFOW, SHFILEINFOW, SHGFI_TYPENAME, SHGFI_USEFILEATTRIBUTES,
+                SHGetFileInfoW, SHGetKnownFolderPath, SIGDN_NORMALDISPLAY, ShellExecuteExW,
             },
             WindowsAndMessaging::SW_SHOWNORMAL,
         },
@@ -347,6 +350,35 @@ pub fn archive(fichier: &Path) -> Option<Lieu> {
     ))
 }
 
+/// Nom que Windows donne à un type de fichier. Rien s'il n'en a qu'un nom générique.
+#[must_use]
+pub fn nom_du_type(extension: &str) -> Option<String> {
+    let l = large(&format!("x.{extension}"));
+    let mut info = SHFILEINFOW::default();
+    // SAFETY: nom terminé par zéro, sortie locale. USEFILEATTRIBUTES : aucun fichier n'est ouvert.
+    let n = avec_com(|| unsafe {
+        SHGetFileInfoW(
+            PCWSTR(l.as_ptr()),
+            FILE_ATTRIBUTE_NORMAL,
+            Some(&mut info),
+            size_of::<SHFILEINFOW>() as u32,
+            SHGFI_TYPENAME | SHGFI_USEFILEATTRIBUTES,
+        )
+    });
+    let nom: Vec<u16> = info
+        .szTypeName
+        .into_iter()
+        .take_while(|&u| u != 0)
+        .collect();
+    let nom = String::from_utf16_lossy(&nom);
+    // « JPG File », « Fichier JPG » : la fenêtre sait le dire dans sa langue.
+    let generique = nom
+        .split_whitespace()
+        .any(|m| !extension.is_empty() && m.eq_ignore_ascii_case(extension))
+        && nom.split_whitespace().count() == 2;
+    (n != 0 && !nom.is_empty() && !generique && !extension.is_empty()).then_some(nom)
+}
+
 fn developpe(texte: &str) -> String {
     let l = large(texte);
     let mut sortie = vec![0_u16; 32 * 1024];
@@ -430,5 +462,12 @@ mod tests {
     fn disques_et_dossiers() {
         assert!(disques().iter().any(|d| d.total > 0));
         assert!(!dossiers_personnels().is_empty());
+    }
+
+    #[test]
+    fn noms_de_types() {
+        assert!(nom_du_type("exe").is_some());
+        assert_eq!(nom_du_type("qzx9"), None);
+        assert_eq!(nom_du_type(""), None);
     }
 }

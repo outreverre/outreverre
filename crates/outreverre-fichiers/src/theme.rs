@@ -78,6 +78,11 @@ pub(crate) fn choisi() -> Rgba {
     selon(0x5b_8c_ff_40, 0x5b_8c_ff_4d)
 }
 
+/// Filet après le titre d'un groupe.
+pub(crate) fn trait_fin() -> Rgba {
+    selon(0xff_ff_ff_24, 0x1b_14_20_2e)
+}
+
 /// Curseur de défilement, au repos ou tiré.
 pub(crate) fn curseur(tire: bool) -> Rgba {
     if tire {

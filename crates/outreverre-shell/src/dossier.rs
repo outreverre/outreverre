@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use outreverre_core::{Entree, Liste, Modele, Tri};
+use outreverre_core::{Entree, Groupes, Liste, Modele, Tri};
 use windows::Win32::{
     Foundation::{HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::{
@@ -23,6 +23,7 @@ use windows::Win32::{
 use crate::{
     hote::Catalogue,
     lecture::{Lecteur, Nouvelles, Poignee, Suivi, explique},
+    texte::maintenant,
 };
 
 /// Délai entre deux publications pendant une lecture longue ou une rafale de changements.
@@ -44,6 +45,8 @@ pub enum Etat {
 #[derive(Debug, Clone)]
 pub struct Vue {
     pub liste: Arc<Liste>,
+    /// Vides si les groupes ne sont pas demandés.
+    pub groupes: Arc<Groupes>,
     pub etat: Etat,
 }
 
@@ -52,6 +55,7 @@ struct Demandes {
     tri: Option<Tri>,
     filtre: Option<String>,
     caches: Option<bool>,
+    groupe: Option<bool>,
     relire: bool,
 }
 
@@ -93,6 +97,8 @@ impl Dossier {
             .spawn(move || {
                 Fil {
                     modele: Modele::new(tri, caches),
+                    tri,
+                    groupe: false,
                     partage: p,
                     publie,
                     derniere: None,
@@ -121,6 +127,11 @@ impl Dossier {
 
     pub fn montre_les_caches(&self, oui: bool) {
         self.demande(|d| d.caches = Some(oui));
+    }
+
+    /// Coupe ou non la liste en groupes, selon la clé du tri.
+    pub fn groupe(&self, oui: bool) {
+        self.demande(|d| d.groupe = Some(oui));
     }
 
     /// Relit tout, comme `F5`.
@@ -194,6 +205,8 @@ impl Lecture {
 
 struct Fil<F> {
     modele: Modele,
+    tri: Tri,
+    groupe: bool,
     partage: Arc<Partage>,
     publie: F,
     derniere: Option<Instant>,
@@ -208,8 +221,16 @@ impl<F: Fn(Vue)> Fil<F> {
         if self.arret() {
             return;
         }
+        let liste = Arc::new(self.modele.liste());
+        let groupes = if self.groupe {
+            let (maintenant, decalage) = maintenant();
+            Groupes::new(&liste, self.tri.cle, maintenant, decalage)
+        } else {
+            Groupes::default()
+        };
         (self.publie)(Vue {
-            liste: Arc::new(self.modele.liste()),
+            liste,
+            groupes: Arc::new(groupes),
             etat,
         });
         self.derniere = Some(Instant::now());
@@ -228,9 +249,11 @@ impl<F: Fn(Vue)> Fil<F> {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner),
         );
-        let change = d.tri.is_some() || d.filtre.is_some() || d.caches.is_some();
+        let change =
+            d.tri.is_some() || d.filtre.is_some() || d.caches.is_some() || d.groupe.is_some();
         if let Some(t) = d.tri {
             self.modele.trie(t);
+            self.tri = t;
         }
         if let Some(f) = d.filtre {
             self.modele.filtre(&f);
@@ -238,6 +261,7 @@ impl<F: Fn(Vue)> Fil<F> {
         if let Some(c) = d.caches {
             self.modele.montre_les_caches(c);
         }
+        self.groupe = d.groupe.unwrap_or(self.groupe);
         (change, d.relire)
     }
 
