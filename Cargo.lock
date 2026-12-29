@@ -3517,6 +3517,7 @@ dependencies = [
  "image",
  "outreverre-core",
  "outreverre-ipc",
+ "outreverre-ops",
  "outreverre-shell",
  "outreverre-verre",
  "outreverre-vitre",
@@ -3532,8 +3533,10 @@ version = "0.0.0"
 dependencies = [
  "outreverre-core",
  "outreverre-ipc",
+ "outreverre-ops",
  "outreverre-shell",
  "windows 0.101.0",
+ "windows-core 0.101.0",
 ]
 
 [[package]]
@@ -3551,6 +3554,10 @@ version = "0.0.0"
 [[package]]
 name = "outreverre-ops"
 version = "0.0.0"
+dependencies = [
+ "proptest",
+ "windows 0.101.0",
+]
 
 [[package]]
 name = "outreverre-session"
@@ -3563,6 +3570,14 @@ dependencies = [
  "outreverre-core",
  "outreverre-ipc",
  "windows 0.101.0",
+]
+
+[[package]]
+name = "outreverre-travail"
+version = "0.0.0"
+dependencies = [
+ "outreverre-ipc",
+ "outreverre-ops",
 ]
 
 [[package]]

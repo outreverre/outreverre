@@ -7,6 +7,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod corbeille;
+#[cfg(windows)]
 mod fond;
 #[cfg(windows)]
 mod images;
@@ -41,6 +43,7 @@ fn main() {
         Some("fond") => fond::prepare(entree, sortie),
         Some("proprietes") => proprietes::sert(entree, sortie, proprietes::affiche),
         Some("cles") => proprietes::sert(entree, sortie, proprietes::brute),
+        Some("jette") => corbeille::jette(entree, sortie),
         Some("resout") => lieux::resout(entree, sortie),
         Some(ordre @ ("ouvre" | "avec" | "epingle" | "detache")) => {
             let adresse = arguments.next().unwrap_or_default();

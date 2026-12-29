@@ -1,7 +1,7 @@
 //! Le programme `outreverre-hote`, vu d'ici : le lancer, lui parler, le tuer.
 
 use std::{
-    io,
+    io::{self, Write as _},
     os::windows::{io::AsRawHandle, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
@@ -10,10 +10,11 @@ use std::{
 };
 
 use outreverre_core::{Adresse, Entree};
+pub use outreverre_ipc::Jete;
 use outreverre_ipc::{DemandeFond, Element, Fond, Lecture, ecrit_texte};
 use windows::{
     Win32::{
-        Foundation::{ERROR_CANCELLED, HANDLE},
+        Foundation::{E_FAIL, ERROR_CANCELLED, HANDLE},
         System::JobObjects::{
             AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
@@ -247,6 +248,38 @@ pub(crate) fn resout(programme: &Path, adresse: &str) -> Result<Vec<Element>, St
         tout.extend(v);
     }
     Ok(tout)
+}
+
+/// Met des éléments à la Corbeille. Rend le sort de chacun, dans l'ordre.
+///
+/// # Errors
+/// Le message de Windows si l'hôte ne démarre pas. S'il s'arrête en route, les éléments sans
+/// réponse sont en erreur : il faut regarder le disque pour savoir s'ils sont partis.
+pub fn jette(programme: &Path, chemins: &[PathBuf]) -> Result<Vec<Jete>, String> {
+    let mut e = Command::new(programme)
+        .arg("jette")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| explique(&Error::from(e)))?;
+    let (Some(mut vers), Some(mut de)) = (e.stdin.take(), e.stdout.take()) else {
+        return Err("Le programme qui parle à Windows n'a pas démarré.".into());
+    };
+    // Un chemin, une réponse : aucun tuyau ne se remplit, et rien ne part après un arrêt.
+    let mut un = |p: &PathBuf| {
+        let t = p.to_str().ok_or(std::io::ErrorKind::InvalidInput)?;
+        ecrit_texte(&mut vers, t)?;
+        vers.flush()?;
+        Jete::lit(&mut de)
+    };
+    let v = chemins
+        .iter()
+        .map(|p| un(p).unwrap_or(Jete::Erreur(E_FAIL.0)))
+        .collect();
+    drop(vers);
+    let _ = e.wait();
+    Ok(v)
 }
 
 /// Ouvre un élément du Shell avec son application.

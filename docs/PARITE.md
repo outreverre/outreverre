@@ -145,16 +145,16 @@ Cette matrice dit ce que « 100 % fonctionnel » veut dire : toutes les lignes s
 | FIC-10 | Icônes et vignettes | P0 | 1 | `IShellItemImageFactory`, dans l'hôte | D | Extension défaillante : l'hôte tombe, pas la fenêtre | 🟢 |
 | FIC-11 | Accès rapide et favoris | P1 | 1 | `FOLDERID_QuickAccess` et liste propre | P | Épingles de l'Explorateur reprises | 🟢 |
 | FIC-12 | Ouvrir, ouvrir avec | P0 | 1 | `ShellExecuteExW`, `SHOpenWithDialog` | D | Type inconnu : dialogue de Windows affiché | 🟢 |
-| FIC-13 | Copier et déplacer | P0 | 2 | `CopyFile2`, `IFileOperation` hors disque local | D | Coupures brutales dans un VHDX : aucune perte | ⬜ |
-| FIC-14 | Conserver flux, dates, attributs, ACL, liens | P0 | 2 | `BackupRead`, `SetNamedSecurityInfoW` | D | Comparaison octet et métadonnées, avant et après | ⬜ |
-| FIC-15 | Renommer, en série aussi | P0 | 2 | `SetFileInformationByHandle` | D | Permutation de noms, casse seule, échec au milieu | ⬜ |
-| FIC-16 | Corbeille | P0 | 2 | `IFileOperation`, `FOFX_RECYCLEONDELETE` | D | Restauration ; volume sans Corbeille : confirmation | ⬜ |
-| FIC-17 | Suppression définitive | P0 | 2 | `FileDispositionInfoEx`, sans suivre les jonctions | D | Jonction vers un dossier témoin : témoin intact | ⬜ |
-| FIC-18 | Annuler et rétablir | P0 | 2 | Journal d'`outreverre-ops` | D | Suites aléatoires d'opérations, puis retour à l'état initial | ⬜ |
-| FIC-19 | Conflits, pause, reprise, file | P0 | 2 | Modèle propre à Outreverre | D | Fichier verrouillé, disque plein, réseau coupé | ⬜ |
+| FIC-13 | Copier et déplacer | P0 | 2 | `CopyFile2`, `IFileOperation` hors disque local | D | Coupures brutales dans un VHDX : aucune perte | 🟡 |
+| FIC-14 | Conserver flux, dates, attributs, ACL, liens | P0 | 2 | `BackupRead`, `SetNamedSecurityInfoW` | D | Comparaison octet et métadonnées, avant et après | 🟡 |
+| FIC-15 | Renommer, en série aussi | P0 | 2 | `SetFileInformationByHandle` | D | Permutation de noms, casse seule, échec au milieu | 🟡 |
+| FIC-16 | Corbeille | P0 | 2 | `IFileOperation`, `FOFX_RECYCLEONDELETE` | D | Restauration ; volume sans Corbeille : confirmation | 🟡 |
+| FIC-17 | Suppression définitive | P0 | 2 | `FileDispositionInfoEx`, sans suivre les jonctions | D | Jonction vers un dossier témoin : témoin intact | 🟡 |
+| FIC-18 | Annuler et rétablir | P0 | 2 | Journal d'`outreverre-ops` | D | Suites aléatoires d'opérations, puis retour à l'état initial | 🟡 |
+| FIC-19 | Conflits, pause, reprise, file | P0 | 2 | Modèle propre à Outreverre | D | Fichier verrouillé, disque plein, réseau coupé | 🟡 |
 | FIC-20 | Élévation par opération | P0 | 2 | Moniker d'élévation COM, processus auxiliaire | D | Copie dans `Program Files` ; UAC refusé | ⬜ |
-| FIC-21 | Presse-papiers et glisser-déposer | P0 | 2 | `IDataObject`, `CFSTR_*`, fichiers virtuels | D | Échanges avec l'Explorateur, une messagerie, une archive | ⬜ |
-| FIC-22 | Nouveau fichier ou dossier | P0 | 2 | Clés `ShellNew` | D | Modèles Office présents | ⬜ |
+| FIC-21 | Presse-papiers et glisser-déposer | P0 | 2 | `IDataObject`, `CFSTR_*`, fichiers virtuels | D | Échanges avec l'Explorateur, une messagerie, une archive | 🟡 |
+| FIC-22 | Nouveau fichier ou dossier | P0 | 2 | Clés `ShellNew` | D | Modèles Office présents | 🟡 |
 | FIC-23 | Menus contextuels tiers classiques | P0 | 4 | `IContextMenu3`, dans l'hôte | D | 7-Zip, antivirus et extension défaillante | ⬜ |
 | FIC-24 | Menus contextuels modernes | P1 | 4 | `IExplorerCommand`, manifeste d'application | P | Terminal et applications empaquetées | ⬜ |
 | FIC-25 | Volet d'aperçu | P1 | 4 | `IPreviewHandler`, dans l'hôte | D | PDF, Word et aperçu qui se fige | ⬜ |

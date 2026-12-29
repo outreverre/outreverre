@@ -10,6 +10,9 @@ publish.workspace = true
 [target.'cfg(windows)'.dependencies]
 outreverre-ipc = { path = "../outreverre-ipc" }
 
+[target.'cfg(windows)'.dependencies.windows-core]
+version = "0.101"
+
 # Liaisons officielles de Microsoft : icônes et vignettes du Shell.
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.101"
@@ -35,6 +38,7 @@ features = [
 # Le client de l'hôte, essayé contre le vrai programme.
 [target.'cfg(windows)'.dev-dependencies]
 outreverre-core = { path = "../outreverre-core" }
+outreverre-ops = { path = "../outreverre-ops" }
 outreverre-shell = { path = "../outreverre-shell" }
 
 [lints]

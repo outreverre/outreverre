@@ -1,0 +1,15 @@
+[package]
+name = "outreverre-travail"
+description = "Écrit sur le disque pour une fenêtre, et lui survit."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(windows)'.dependencies]
+outreverre-ipc = { path = "../outreverre-ipc" }
+outreverre-ops = { path = "../outreverre-ops" }

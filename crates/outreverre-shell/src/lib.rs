@@ -8,6 +8,8 @@ pub mod ecran;
 pub mod hote;
 mod lecture;
 pub mod lieux;
+pub mod operation;
+pub mod presse;
 pub mod service;
 pub mod texte;
 mod valeurs;

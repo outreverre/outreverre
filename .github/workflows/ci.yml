@@ -28,6 +28,8 @@ jobs:
         shell: bash
         env:
           CARGO_TERM_COLOR: never
+          # Ce serveur est jetable : les essais qui effacent peuvent y tourner.
+          OUTREVERRE_JETABLE: ${{ runner.temp }}
         run: |
           set -o pipefail
           cargo test --workspace --no-fail-fast 2>&1 | tee essais.txt && exit 0

@@ -5,6 +5,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod travail;
+
 use std::io::{self, Read, Write};
 
 /// Plus grand côté d'une image. Au-delà, le message est faux.
@@ -141,6 +143,49 @@ pub fn lit_texte(r: &mut impl Read) -> io::Result<String> {
     let mut t = vec![0; n as usize];
     r.read_exact(&mut t)?;
     String::from_utf8(t).map_err(|_| faux("texte illisible"))
+}
+
+/// Ce qu'est devenu un élément à jeter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Jete {
+    /// Dans la Corbeille, à cette adresse.
+    Corbeille(String),
+    /// La Corbeille ne peut pas le prendre. Il est toujours à sa place.
+    SansCorbeille,
+    /// `HRESULT` de Windows. Il est toujours à sa place.
+    Erreur(i32),
+}
+
+impl Jete {
+    /// # Errors
+    /// Si le tuyau est fermé, ou l'adresse trop longue.
+    pub fn ecrit(&self, w: &mut impl Write) -> io::Result<()> {
+        let mut t = Vec::new();
+        match self {
+            Self::Corbeille(ou) => {
+                t.push(0);
+                ecrit_texte(&mut t, ou)?;
+            }
+            Self::SansCorbeille => t.push(1),
+            Self::Erreur(e) => {
+                t.push(2);
+                t.extend(e.to_le_bytes());
+            }
+        }
+        w.write_all(&t)?;
+        w.flush()
+    }
+
+    /// # Errors
+    /// Si le tuyau est fermé, ou le message faux.
+    pub fn lit(r: &mut impl Read) -> io::Result<Self> {
+        Ok(match lis(r)? {
+            [0] => Self::Corbeille(lit_texte(r)?),
+            [1] => Self::SansCorbeille,
+            [2] => Self::Erreur(i32::from_le_bytes(lis(r)?)),
+            _ => return Err(faux("élément jeté")),
+        })
+    }
 }
 
 /// Un élément d'un lieu du Shell.
@@ -404,6 +449,25 @@ mod tests {
         assert!(
             Fond::lit(&mut [0_u8, 0, 0, 0, 255, 255, 255, 255, 1, 0, 0, 0].as_slice()).is_err()
         );
+    }
+
+    #[test]
+    fn jete_aller_et_retour() {
+        let v = [
+            Jete::Corbeille("C:\\é".into()),
+            Jete::SansCorbeille,
+            Jete::Erreur(-5),
+        ];
+        let mut t = Vec::new();
+        for j in &v {
+            j.ecrit(&mut t).unwrap();
+        }
+        let mut r = t.as_slice();
+        for j in v {
+            assert_eq!(Jete::lit(&mut r).unwrap(), j);
+        }
+        assert!(Jete::lit(&mut r).is_err());
+        assert!(Jete::lit(&mut [3_u8].as_slice()).is_err());
     }
 
     #[test]
