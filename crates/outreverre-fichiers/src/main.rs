@@ -9,6 +9,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod colonnes;
+#[cfg(windows)]
 mod fenetre;
 #[cfg(windows)]
 mod icones;
@@ -16,6 +18,8 @@ mod icones;
 mod memoire;
 #[cfg(windows)]
 mod onglet;
+#[cfg(windows)]
+mod reserve;
 #[cfg(windows)]
 mod saisie;
 #[cfg(windows)]

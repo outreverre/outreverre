@@ -8,7 +8,9 @@ use std::{
 use outreverre_ipc::{Element, Lecture, lit_texte};
 use windows::{
     Win32::{
-        Storage::EnhancedStorage::{PKEY_DateModified, PKEY_FileName, PKEY_Size},
+        Storage::EnhancedStorage::{
+            PKEY_DateModified, PKEY_FileName, PKEY_Home_IsPinned, PKEY_Size,
+        },
         System::{
             Com::CoTaskMemFree,
             SystemServices::{SFGAO_FILESYSTEM, SFGAO_FOLDER, SFGAO_HIDDEN, SFGAO_STREAM},
@@ -35,7 +37,7 @@ const PROFONDEUR: usize = 256;
 pub(crate) fn liste(entree: &mut impl Read, sortie: &mut impl Write) -> io::Result<()> {
     let adresse = lit_texte(entree)?;
     crate::panne(&adresse);
-    let fin = match enumere(&adresse, sortie) {
+    let fin = match enumere(&adresse, |_| true, sortie) {
         Ok(ecrit) => {
             ecrit?;
             Lecture::Fin
@@ -43,6 +45,25 @@ pub(crate) fn liste(entree: &mut impl Read, sortie: &mut impl Write) -> io::Resu
         Err(e) => Lecture::Erreur(e.code().0),
     };
     fin.ecrit(sortie)
+}
+
+/// Dossiers épinglés à l'accès rapide de l'Explorateur, dans leur ordre.
+pub(crate) fn epingles(sortie: &mut impl Write) -> io::Result<()> {
+    const ACCES_RAPIDE: &str = "shell:::{679F85CB-0220-4080-B29B-5540CC05AAB6}";
+    let epingle = |i: &IShellItem| {
+        i.cast::<IShellItem2>()
+            // SAFETY: appel COM sur un élément vivant.
+            .and_then(|i| unsafe { i.GetBool(&PKEY_Home_IsPinned) })
+            .is_ok_and(|b| b.as_bool())
+    };
+    match enumere(ACCES_RAPIDE, epingle, sortie) {
+        Ok(ecrit) => {
+            ecrit?;
+            Lecture::Fin
+        }
+        Err(e) => Lecture::Erreur(e.code().0),
+    }
+    .ecrit(sortie)
 }
 
 /// Rend l'élément désigné, précédé de tous ses parents, le Bureau en tête.
@@ -84,12 +105,16 @@ pub(crate) fn ouvre(adresse: &str) -> Result<()> {
     }
 }
 
-fn trouve(adresse: &str) -> Result<IShellItem> {
+pub(crate) fn trouve(adresse: &str) -> Result<IShellItem> {
     // SAFETY: chaîne terminée par zéro, COM ouvert par `main`.
     unsafe { SHCreateItemFromParsingName(&HSTRING::from(adresse), None) }
 }
 
-fn enumere(adresse: &str, sortie: &mut impl Write) -> Result<io::Result<()>> {
+fn enumere(
+    adresse: &str,
+    garde: impl Fn(&IShellItem) -> bool,
+    sortie: &mut impl Write,
+) -> Result<io::Result<()>> {
     // SAFETY: appels COM sur des objets vivants.
     let suite: IEnumShellItems = unsafe { trouve(adresse)?.BindToHandler(None, &BHID_EnumItems)? };
     let mut lot = Vec::new();
@@ -103,7 +128,9 @@ fn enumere(adresse: &str, sortie: &mut impl Write) -> Result<io::Result<()>> {
             r?;
             break;
         };
-        lot.push(element(&i));
+        if garde(&i) {
+            lot.push(element(&i));
+        }
         if lot.len() >= LOT || depart.elapsed() > CADENCE {
             if let Err(e) = Lecture::Lot(std::mem::take(&mut lot)).ecrit(sortie) {
                 return Ok(Err(e));
@@ -161,7 +188,7 @@ fn element(i: &IShellItem) -> Element {
 }
 
 /// Prend un texte alloué par COM et le libère.
-fn prends(p: PWSTR) -> String {
+pub(crate) fn prends(p: PWSTR) -> String {
     // SAFETY: chaîne terminée par zéro, allouée par COM, copiée puis libérée une fois.
     unsafe {
         let s = String::from_utf16_lossy(p.as_wide());

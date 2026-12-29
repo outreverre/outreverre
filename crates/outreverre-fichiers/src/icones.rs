@@ -1,22 +1,16 @@
-//! Icônes et vignettes déjà reçues, et celles qui manquent à l'écran.
+//! Icônes et vignettes de Windows.
 
-use std::{collections::HashMap, os::windows::ffi::OsStrExt, path::PathBuf, sync::Arc};
+use std::{os::windows::ffi::OsStrExt, path::PathBuf, sync::Arc};
 
 use async_channel::Sender;
-use gpui::{App, RenderImage};
+use gpui::RenderImage;
 use outreverre_core::{Adresse, Entree};
 use outreverre_ipc::{DemandeImage, Image};
-use outreverre_shell::{hote, images::Images};
 
-use crate::onglet::Nouvelle;
-
-/// Images gardées par génération. Deux générations vivent à la fois.
-const GENERATION: usize = 600;
-/// Au-delà, l'extension est tenue pour figée. Une vidéo sur le réseau peut être lente.
-const PATIENCE: std::time::Duration = std::time::Duration::from_secs(8);
-
-/// Fichier présent en ligne seulement : le lire le téléchargerait.
-const EN_LIGNE: u32 = 0x1000 | 0x4_0000 | 0x40_0000;
+use crate::{
+    onglet::Nouvelle,
+    reserve::{EN_LIGNE, Reserve},
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Cle {
@@ -26,101 +20,42 @@ pub(crate) enum Cle {
     Fichier(PathBuf, i64, u16),
 }
 
-type Recue = Option<Arc<RenderImage>>;
+/// Rien quand Windows n'a pas d'image.
+pub(crate) type Recue = Option<Arc<RenderImage>>;
+pub(crate) type Icones = Reserve<Cle, Recue, DemandeImage>;
 
-pub(crate) struct Icones {
-    service: Option<Images<Cle>>,
-    recentes: HashMap<Cle, Recue>,
-    anciennes: HashMap<Cle, Recue>,
-    manquantes: Vec<(Cle, DemandeImage)>,
-    /// Dernière liste envoyée, pour ne pas répéter la même à chaque image dessinée.
-    envoyees: Vec<Cle>,
+pub(crate) fn icones(envoi: Sender<Nouvelle>) -> Icones {
+    Reserve::new(move |cle, image| {
+        let _ = envoi.send_blocking(Nouvelle::Icone(cle, dessinable(image)));
+    })
 }
 
-impl Icones {
-    /// Sans l'hôte à côté du programme, les icônes dessinées par nous restent.
-    pub(crate) fn new(envoi: Sender<Nouvelle>) -> Self {
-        let hote = Some(hote::programme()).filter(|p| p.exists());
-        Self {
-            service: hote.map(|h| {
-                Images::new(h, PATIENCE, move |cle, image| {
-                    let _ = envoi.send_blocking(Nouvelle::Icone(cle, dessinable(image)));
-                })
-            }),
-            recentes: HashMap::new(),
-            anciennes: HashMap::new(),
-            manquantes: Vec::new(),
-            envoyees: Vec::new(),
-        }
-    }
-
-    /// Un nouveau dessin commence.
-    pub(crate) fn commence(&mut self) {
-        self.manquantes.clear();
-    }
-
-    /// L'image d'un fichier si elle est arrivée. Sinon elle est notée comme manquante.
-    pub(crate) fn prends(
-        &mut self,
-        e: &Entree,
-        chemin: impl FnOnce() -> PathBuf,
-        cote: u16,
-        vignette: bool,
-        appareil: bool,
-    ) -> Recue {
-        self.service.as_ref()?;
-        let ext = e.extension().to_ascii_lowercase();
-        let en_ligne = e.attributs & EN_LIGNE != 0;
-        // Lire une photo d'un téléphone pour sa vignette la transférerait en entier.
-        let vignette = vignette && !matches!(e.adresse, Some(Adresse::Shell(_)));
-        let propre =
-            appareil || matches!(ext.as_str(), "exe" | "lnk" | "ico" | "url" | "scr" | "cur");
-        let chemin = chemin();
-        let cle = if !en_ligne && (vignette || propre) {
-            Cle::Fichier(chemin.clone(), e.modifie, cote)
-        } else {
-            Cle::Type(ext, cote)
-        };
-        if let Some(i) = self.recentes.get(&cle) {
-            return i.clone();
-        }
-        if let Some(i) = self.anciennes.remove(&cle) {
-            self.recentes.insert(cle, i.clone());
-            return i;
-        }
-        if self.manquantes.iter().all(|(c, _)| *c != cle) {
-            let demande = DemandeImage {
-                cote,
-                icone_seule: en_ligne || !vignette,
-                chemin: chemin.as_os_str().encode_wide().collect(),
-            };
-            self.manquantes.push((cle, demande));
-        }
-        None
-    }
-
-    /// Demande ce qui manque à l'écran. Ce qui en est sorti n'est plus attendu.
-    pub(crate) fn demande(&mut self) {
-        let cles: Vec<_> = self.manquantes.iter().map(|(c, _)| c.clone()).collect();
-        if cles != self.envoyees
-            && let Some(s) = &self.service
-        {
-            s.demande(self.manquantes.clone());
-            self.envoyees = cles;
-        }
-    }
-
-    pub(crate) fn recoit(&mut self, cle: Cle, image: Recue, cx: &mut App) {
-        self.recentes.insert(cle, image);
-        if self.recentes.len() > GENERATION {
-            let parties =
-                std::mem::replace(&mut self.anciennes, std::mem::take(&mut self.recentes));
-            // Rend aussi leur place dans la mémoire du GPU.
-            for i in parties.into_values().flatten() {
-                cx.drop_image(i, None);
-            }
-        }
-    }
+/// L'image d'un fichier. Rien tant qu'elle n'est pas arrivée.
+pub(crate) fn image(
+    icones: &mut Icones,
+    e: &Entree,
+    chemin: PathBuf,
+    cote: u16,
+    vignette: bool,
+    appareil: bool,
+) -> Recue {
+    let ext = e.extension().to_ascii_lowercase();
+    let en_ligne = e.attributs & EN_LIGNE != 0;
+    // Lire une photo d'un téléphone pour sa vignette la transférerait en entier.
+    let vignette = vignette && !matches!(e.adresse, Some(Adresse::Shell(_)));
+    let propre = appareil || matches!(ext.as_str(), "exe" | "lnk" | "ico" | "url" | "scr" | "cur");
+    let cle = if !en_ligne && (vignette || propre) {
+        Cle::Fichier(chemin.clone(), e.modifie, cote)
+    } else {
+        Cle::Type(ext, cote)
+    };
+    icones
+        .prends(cle, || DemandeImage {
+            cote,
+            icone_seule: en_ligne || !vignette,
+            chemin: chemin.as_os_str().encode_wide().collect(),
+        })
+        .flatten()
 }
 
 fn dessinable(i: Image) -> Recue {

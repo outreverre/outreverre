@@ -24,9 +24,10 @@ use outreverre_shell::{
 };
 
 use crate::{
-    icones::Icones,
+    colonnes::{self, Genre, Proprietes},
+    icones::{self, Icones},
     memoire::Memoire,
-    onglet::{Affichage, Nouvelle, Onglet, Poste, Souvenir, ailleurs, lit_ce_pc},
+    onglet::{Affichage, Nouvelle, Onglet, Poste, Souvenir, ailleurs, lit_acces, lit_ce_pc},
     saisie::{Geste, Saisie},
     theme,
 };
@@ -58,7 +59,7 @@ struct Fenetre {
     numeros: u64,
     memoire: Option<Memoire>,
     poste: Poste,
-    personnels: Vec<(String, PathBuf)>,
+    acces: Vec<(String, PathBuf)>,
     mode: Mode,
     saisie: Entity<Saisie>,
     focus: FocusHandle,
@@ -66,6 +67,9 @@ struct Fenetre {
     tire: Option<Pixels>,
     defilement_onglets: ScrollHandle,
     icones: Icones,
+    proprietes: Proprietes,
+    /// Colonnes ajoutées aux détails, si la fenêtre est assez large.
+    extra: Genre,
     envoi: Sender<Nouvelle>,
     _abonnements: Vec<Subscription>,
 }
@@ -108,9 +112,7 @@ impl Fenetre {
         window.focus(&focus, cx);
         cx.spawn(async move |f, cx| Self::ecoute(reception, &f, cx).await)
             .detach();
-        ailleurs(&envoi, || {
-            Some(Nouvelle::Personnels(lieux::dossiers_personnels()))
-        });
+        lit_acces(&envoi);
         let (mut souvenirs, courant, memoire) = match depart {
             Depart::Adresse(a) => {
                 if let Some(a) = a {
@@ -146,13 +148,15 @@ impl Fenetre {
             numeros: 0,
             memoire,
             poste: Poste::default(),
-            personnels: Vec::new(),
+            acces: Vec::new(),
             mode: Mode::Liste,
             saisie,
             focus,
             tire: None,
             defilement_onglets: ScrollHandle::new(),
-            icones: Icones::new(envoi.clone()),
+            icones: icones::icones(envoi.clone()),
+            proprietes: colonnes::proprietes(envoi.clone()),
+            extra: Genre::General,
             envoi,
             _abonnements: vec![abonnement],
         };
@@ -186,8 +190,16 @@ impl Fenetre {
                     return;
                 }
             }
-            Nouvelle::Icone(c, i) => self.icones.recoit(c, i, cx),
-            Nouvelle::Personnels(p) => self.personnels = p,
+            Nouvelle::Icone(c, i) => {
+                // Rend aussi leur place dans la mémoire du GPU.
+                for i in self.icones.recoit(c, i).into_iter().flatten() {
+                    cx.drop_image(i, None);
+                }
+            }
+            Nouvelle::Proprietes(c, v) => {
+                self.proprietes.recoit(c, v);
+            }
+            Nouvelle::Acces(p) => self.acces = p,
             Nouvelle::Disques(d) => {
                 self.poste.disques = d;
                 self.montre_ce_pc();
@@ -877,7 +889,7 @@ impl Fenetre {
         let ici = self.o.lieux.actuel();
         let fixes = [Lieu::CePc, Lieu::reseau(), Lieu::bibliotheques()].map(|l| (l.nom(), l));
         let entrees = fixes.into_iter().chain(
-            self.personnels
+            self.acces
                 .iter()
                 .map(|(n, p)| (n.clone(), Lieu::Dossier(p.clone()))),
         );
@@ -935,18 +947,26 @@ impl Fenetre {
                 }))
         };
         let ce_pc = *self.o.lieux.actuel() == Lieu::CePc;
+        let extra = self.extra.colonnes();
+        let fixe = |&(nom, l, _): &(&'static str, f32, &str)| {
+            div().w(px(l)).px_2().flex().items_center().child(nom)
+        };
         div()
             .h(px(28.0))
             .flex_none()
             .flex()
-            .pl_1()
-            .pr_4()
+            // Un pixel de plus que les lignes : leur bordure.
+            .pl(px(5.0))
+            .pr(px(17.0))
             .text_size(px(12.0))
             .text_color(theme::doux())
             .child(colonne("nom", "Nom", Cle::Nom).flex_1())
             .when(!ce_pc, |d| {
                 d.child(colonne("modifie", "Modifié le", Cle::Modifie).w(px(150.0)))
-                    .child(colonne("type", "Type", Cle::Type).w(px(130.0)))
+                    .when(extra.is_empty(), |d| {
+                        d.child(colonne("type", "Type", Cle::Type).w(px(130.0)))
+                    })
+                    .children(extra.iter().map(fixe))
             })
             .child(
                 colonne("taille", "Taille", Cle::Taille)
@@ -994,6 +1014,7 @@ impl Fenetre {
                 .collect()
         };
         self.icones.demande();
+        self.proprietes.demande();
         v
     }
 
@@ -1067,10 +1088,8 @@ impl Fenetre {
         let grande = k > 1.0;
         let cote = if grande { 52.0 } else { 20.0 };
         let pixels = (cote * window.scale_factor()).round().clamp(16.0, 512.0) as u16;
-        match self
-            .icones
-            .prends(e, || chemin(lieu, e), pixels, grande, appareil)
-        {
+        let chemin = chemin(lieu, e);
+        match icones::image(&mut self.icones, e, chemin, pixels, grande, appareil) {
             Some(i) => div()
                 .size(px(cote))
                 .flex_none()
@@ -1133,6 +1152,10 @@ impl Fenetre {
         cx: &mut Context<'_, Self>,
     ) -> Stateful<Div> {
         let icone = self.icone(e, 1.0, window);
+        let valeurs = (!self.extra.colonnes().is_empty())
+            .then(|| chemin(self.o.lieux.actuel(), e))
+            .and_then(|p| colonnes::valeurs(&mut self.proprietes, self.extra, e, p));
+        let extra = self.extra.colonnes();
         let cellule = |l: f32, t: String| {
             div()
                 .w(px(l))
@@ -1172,7 +1195,11 @@ impl Fenetre {
             )
             .when(!ce_pc, |d| {
                 d.child(cellule(150.0, date_courte(e.modifie)))
-                    .child(cellule(130.0, nature))
+                    .when(extra.is_empty(), |d| d.child(cellule(130.0, nature)))
+                    .children(extra.iter().enumerate().map(|(i, c)| {
+                        let v = valeurs.as_ref().and_then(|v| v.get(i));
+                        cellule(c.1, v.cloned().unwrap_or_default())
+                    }))
             })
             .child(cellule(100.0, taille).text_right())
     }
@@ -1282,6 +1309,13 @@ impl Fenetre {
     fn mesure(&mut self, window: &Window) {
         // Volet d'accès, marges et ascenseur.
         let utile = window.viewport_size().width - px(204.0 + 8.0 + 16.0 + 16.0);
+        // Nom, date et taille passent avant les colonnes propres au dossier.
+        let place = self.o.genre.colonnes().iter().map(|c| c.1).sum::<f32>() + 450.0;
+        self.extra = if utile >= px(place) && *self.o.lieux.actuel() != Lieu::CePc {
+            self.o.genre
+        } else {
+            Genre::General
+        };
         let n = ((utile / px(self.o.affichage.case().0)) as usize).max(1);
         if n != self.o.colonnes {
             self.o.colonnes = n;
@@ -1434,6 +1468,7 @@ impl Render for Fenetre {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         self.mesure(window);
         self.icones.commence();
+        self.proprietes.commence();
         let nom = self.o.lieux.actuel().nom();
         window.set_window_title(&nom);
         let filtre = (self.mode == Mode::Filtre || !self.o.filtre.is_empty()).then(|| {

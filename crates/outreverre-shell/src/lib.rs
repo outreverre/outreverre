@@ -5,9 +5,9 @@
 
 pub mod dossier;
 pub mod hote;
-pub mod images;
 mod lecture;
 pub mod lieux;
+pub mod service;
 pub mod texte;
 
 pub use dossier::{Dossier, Etat, Source, Vue};

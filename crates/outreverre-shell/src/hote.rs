@@ -193,7 +193,10 @@ impl Catalogue {
 /// # Errors
 /// Le message de Windows, ou le nôtre si l'hôte ne répond pas.
 pub fn contenu(programme: &Path, adresse: &str) -> Result<Vec<Entree>, String> {
-    let mut c = Catalogue::new(programme, adresse)?;
+    tout(Catalogue::new(programme, adresse)?)
+}
+
+fn tout(mut c: Catalogue) -> Result<Vec<Entree>, String> {
     let mut tout = Vec::new();
     while let Some(v) = c.suite(PATIENCE)? {
         tout.extend(v);
@@ -229,4 +232,12 @@ pub fn ouvre(programme: &Path, adresse: &str) -> Result<(), String> {
         Some(c) => Err(explique(&Error::from_hresult(HRESULT(c)))),
         None => Err("Le programme qui ouvre ce fichier s'est arrêté.".into()),
     }
+}
+
+/// Dossiers épinglés à l'accès rapide de l'Explorateur, dans leur ordre.
+///
+/// # Errors
+/// Le message de Windows, ou le nôtre si l'hôte ne répond pas.
+pub fn epingles(programme: &Path) -> Result<Vec<Entree>, String> {
+    tout(Catalogue::lance(programme, "epingles", "")?)
 }

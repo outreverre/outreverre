@@ -225,10 +225,86 @@ impl Lecture {
     }
 }
 
+/// Demande des propriétés d'un fichier, telles que Windows les affiche.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DemandeProprietes {
+    pub adresse: String,
+    /// Noms canoniques, comme `System.Music.Artist`.
+    pub noms: Vec<String>,
+}
+
+fn ecrit_textes(w: &mut impl Write, v: &[String]) -> io::Result<()> {
+    let n = u8::try_from(v.len()).map_err(|_| faux("trop de textes"))?;
+    w.write_all(&[n])?;
+    v.iter().try_for_each(|t| ecrit_texte(w, t))
+}
+
+fn lit_textes(r: &mut impl Read) -> io::Result<Vec<String>> {
+    let [n] = lis(r)?;
+    (0..n).map(|_| lit_texte(r)).collect()
+}
+
+impl DemandeProprietes {
+    /// # Errors
+    /// Si le tuyau est fermé, ou un texte trop long.
+    pub fn ecrit(&self, w: &mut impl Write) -> io::Result<()> {
+        let mut t = Vec::new();
+        ecrit_texte(&mut t, &self.adresse)?;
+        ecrit_textes(&mut t, &self.noms)?;
+        w.write_all(&t)?;
+        w.flush()
+    }
+
+    /// # Errors
+    /// Si le tuyau est fermé, ou le message faux.
+    pub fn lit(r: &mut impl Read) -> io::Result<Self> {
+        Ok(Self {
+            adresse: lit_texte(r)?,
+            noms: lit_textes(r)?,
+        })
+    }
+}
+
+/// Valeurs dans l'ordre demandé, vides quand le fichier n'en a pas.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Proprietes(pub Vec<String>);
+
+impl Proprietes {
+    /// # Errors
+    /// Si le tuyau est fermé, ou un texte trop long.
+    pub fn ecrit(&self, w: &mut impl Write) -> io::Result<()> {
+        let mut t = Vec::new();
+        ecrit_textes(&mut t, &self.0)?;
+        w.write_all(&t)?;
+        w.flush()
+    }
+
+    /// # Errors
+    /// Si le tuyau est fermé, ou le message faux.
+    pub fn lit(r: &mut impl Read) -> io::Result<Self> {
+        lit_textes(r).map(Self)
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proprietes_aller_et_retour() {
+        let d = DemandeProprietes {
+            adresse: "C:\\é.jpg".into(),
+            noms: vec!["System.Title".into(), String::new()],
+        };
+        let p = Proprietes(vec!["Été".into(), String::new()]);
+        let mut t = Vec::new();
+        d.ecrit(&mut t).unwrap();
+        p.ecrit(&mut t).unwrap();
+        let mut r = t.as_slice();
+        assert_eq!(DemandeProprietes::lit(&mut r).unwrap(), d);
+        assert_eq!(Proprietes::lit(&mut r).unwrap(), p);
+    }
 
     #[test]
     fn aller_et_retour() {

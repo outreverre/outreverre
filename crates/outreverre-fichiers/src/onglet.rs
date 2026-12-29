@@ -3,7 +3,7 @@
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use async_channel::Sender;
-use gpui::{RenderImage, ScrollStrategy, UniformListScrollHandle};
+use gpui::{ScrollStrategy, UniformListScrollHandle};
 use outreverre_core::{Adresse, Entree, Historique, Modele, Selection, Tri};
 use outreverre_shell::{
     Dossier, Etat, Lieu, Source, Vue, hote,
@@ -11,17 +11,22 @@ use outreverre_shell::{
     texte::cle_de_tri,
 };
 
-use crate::icones::Cle;
+use crate::{
+    colonnes::{self, Genre, Valeurs},
+    icones::{Cle, Recue},
+};
 
 /// Ce que les fils rapportent à la fenêtre. Le numéro est celui de l'ouverture qui a demandé.
 pub(crate) enum Nouvelle {
     Vue(u64, Vue),
     Disques(Vec<Disque>),
     Appareils(Vec<Entree>),
-    Personnels(Vec<(String, PathBuf)>),
+    /// Dossiers du volet de gauche.
+    Acces(Vec<(String, PathBuf)>),
     Cible(u64, Result<Cible, String>),
     Echec(u64, String),
-    Icone(Cle, Option<Arc<RenderImage>>),
+    Icone(Cle, Recue),
+    Proprietes(colonnes::Cle, Valeurs),
 }
 
 /// Ce que contient Ce PC.
@@ -100,6 +105,7 @@ pub(crate) struct Onglet {
     pub(crate) ouverture: u64,
     pub(crate) dossier: Option<Dossier>,
     pub(crate) vue: Vue,
+    pub(crate) genre: Genre,
     pub(crate) selection: Selection,
     /// Élément à choisir dès qu'il apparaît : le dossier d'où l'on remonte.
     pub(crate) attendu: Option<String>,
@@ -126,6 +132,7 @@ impl Onglet {
                 liste: Arc::default(),
                 etat: Etat::EnCours,
             },
+            genre: Genre::default(),
             selection: Selection::default(),
             attendu: None,
             tri: s.tri,
@@ -165,6 +172,7 @@ impl Onglet {
 
     pub(crate) fn recoit(&mut self, v: Vue) {
         self.selection.suit(&self.vue.liste, &v.liste);
+        self.genre = Genre::devine(&v.liste);
         self.vue = v;
         if let Some(nom) = &self.attendu {
             let l = &self.vue.liste;
@@ -238,4 +246,25 @@ impl Onglet {
             Err(e) => self.vue.etat = Etat::Erreur(e.to_string()),
         }
     }
+}
+
+/// Le dossier personnel, puis les épingles de l'Explorateur. Les dossiers habituels, s'il n'y en a
+/// aucune.
+pub(crate) fn lit_acces(envoi: &Sender<Nouvelle>) {
+    ailleurs(envoi, || {
+        let mut v = lieux::dossiers_personnels();
+        let epingles = hote::epingles(&hote::programme()).unwrap_or_default();
+        let epingles: Vec<_> = epingles
+            .into_iter()
+            .filter_map(|e| match e.adresse {
+                Some(Adresse::Disque(p)) => Some((e.nom.into(), PathBuf::from(&*p))),
+                _ => None,
+            })
+            .collect();
+        if !epingles.is_empty() {
+            v.truncate(1);
+            v.extend(epingles);
+        }
+        Some(Nouvelle::Acces(v))
+    });
 }

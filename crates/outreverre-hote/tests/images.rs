@@ -9,11 +9,14 @@ use std::{
 };
 
 use outreverre_ipc::{DemandeImage, Image};
-use outreverre_shell::images::Images;
+use outreverre_shell::service::Service;
 
-fn service() -> (Images<&'static str>, Receiver<(&'static str, Image)>) {
+fn service() -> (
+    Service<&'static str, DemandeImage>,
+    Receiver<(&'static str, Image)>,
+) {
     let (tx, rx) = channel();
-    let i = Images::new(
+    let i = Service::new(
         env!("CARGO_BIN_EXE_outreverre-hote").into(),
         Duration::from_secs(3),
         move |cle, image| {

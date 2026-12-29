@@ -150,3 +150,55 @@ fn un_lieu_qui_plante_ou_se_fige_ne_retient_rien() {
     assert!(rx.recv_timeout(Duration::from_secs(20)).is_err());
     assert!(depart.elapsed() < Duration::from_secs(2));
 }
+
+#[test]
+fn proprietes_d_un_son() {
+    use outreverre_ipc::DemandeProprietes;
+    use outreverre_shell::service::Service;
+
+    // Deux secondes de silence, avec un artiste dans ses étiquettes.
+    let b = Bac::new("son");
+    let wav = b.0.join("silence.wav");
+    let (cadence, n) = (8000_u32, 16_000_u32);
+    let mut t = b"RIFF".to_vec();
+    t.extend((36 + n).to_le_bytes());
+    t.extend(b"WAVEfmt ");
+    t.extend(16_u32.to_le_bytes());
+    t.extend([1, 0, 1, 0]);
+    t.extend(cadence.to_le_bytes());
+    t.extend(cadence.to_le_bytes());
+    t.extend([1, 0, 8, 0]);
+    t.extend(b"data");
+    t.extend(n.to_le_bytes());
+    t.resize(t.len() + n as usize, 128);
+    std::fs::write(&wav, t).unwrap();
+
+    let (tx, rx) = channel();
+    let s = Service::new(hote().into(), Duration::from_secs(10), move |c: u8, r| {
+        let _ = tx.send((c, r));
+    });
+    let demande = |adresse: &str| DemandeProprietes {
+        adresse: adresse.into(),
+        noms: vec!["System.Media.Duration".into(), "System.N'existe.Pas".into()],
+    };
+    s.demande(vec![
+        (1, demande(wav.to_str().unwrap())),
+        (2, demande("?plante")),
+        (3, demande("C:\\n'existe pas")),
+    ]);
+    let attend = || rx.recv_timeout(Duration::from_secs(20)).unwrap();
+    let (c, r) = attend();
+    assert_eq!((c, r.0), (1, vec!["00:00:02".into(), String::new()]));
+    let (c, r) = attend();
+    assert_eq!((c, r.0.len()), (2, 0));
+    let (c, r) = attend();
+    assert_eq!((c, r.0), (3, vec![String::new(); 2]));
+}
+
+#[test]
+fn epingles_lisibles() {
+    // Un compte neuf peut n'en avoir aucune : seule la lecture compte.
+    let v = outreverre_shell::hote::epingles(hote()).unwrap();
+    assert!(v.iter().all(|e| !e.nom.is_empty()));
+    eprintln!("{} épingles", v.len());
+}

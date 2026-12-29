@@ -10,6 +10,8 @@
 mod images;
 #[cfg(windows)]
 mod lieux;
+#[cfg(windows)]
+mod proprietes;
 
 #[cfg(windows)]
 fn main() {
@@ -31,6 +33,8 @@ fn main() {
     // Un tuyau fermé veut dire que la fenêtre n'a plus besoin de nous.
     let _ = match arguments.next().as_deref() {
         Some("liste") => lieux::liste(entree, sortie),
+        Some("epingles") => lieux::epingles(sortie),
+        Some("proprietes") => proprietes::sert(entree, sortie),
         Some("resout") => lieux::resout(entree, sortie),
         Some("ouvre") => {
             let r = lieux::ouvre(&arguments.next().unwrap_or_default());
