@@ -22,10 +22,7 @@ pub(crate) fn fichier() -> Option<PathBuf> {
 
 fn ecrit(onglets: &[Souvenir], courant: usize) -> String {
     let ligne = |(i, s): (usize, &Souvenir)| {
-        let chemin = match &s.lieu {
-            Lieu::CePc => String::new(),
-            Lieu::Dossier(p) => p.display().to_string(),
-        };
+        let chemin = chemin(&s.lieu);
         let cle = match s.tri.cle {
             Cle::Nom => 'n',
             Cle::Modifie => 'm',
@@ -49,6 +46,26 @@ fn ecrit(onglets: &[Souvenir], courant: usize) -> String {
     onglets.iter().enumerate().map(ligne).collect()
 }
 
+/// Le chemin de départ, puis le nom et l'adresse de chaque lieu du Shell traversé.
+fn chemin(l: &Lieu) -> String {
+    match l {
+        Lieu::Virtuel(v) => format!("{}\t{}\t{}", chemin(&v.parent), v.nom, v.adresse),
+        _ => l.adresse(),
+    }
+}
+
+fn lieu(chemin: &str) -> Lieu {
+    let mut m = chemin.split('\t');
+    let mut l = match m.next() {
+        None | Some("") => Lieu::CePc,
+        Some(p) => Lieu::Dossier(p.into()),
+    };
+    while let (Some(nom), Some(adresse)) = (m.next(), m.next()) {
+        l = Lieu::virtuel(l, nom, adresse);
+    }
+    l
+}
+
 /// Lit ce qui est lisible. Une ligne fausse est sautée, jamais devinée.
 fn comprend(texte: &str) -> (Vec<Souvenir>, usize) {
     let mut courant = 0;
@@ -65,11 +82,7 @@ fn comprend(texte: &str) -> (Vec<Souvenir>, usize) {
             courant = v.len();
         }
         v.push(Souvenir {
-            lieu: if chemin.is_empty() {
-                Lieu::CePc
-            } else {
-                Lieu::Dossier(chemin.into())
-            },
+            lieu: lieu(chemin),
             tri: Tri {
                 cle: match cle {
                     'm' => Cle::Modifie,
@@ -139,6 +152,11 @@ mod tests {
             .map(|i| Souvenir {
                 lieu: if i == 7 {
                     Lieu::CePc
+                } else if i == 8 {
+                    let zip = Lieu::virtuel(Lieu::Dossier("C:\\a".into()), "b.zip", "C:\\a\\b.zip");
+                    Lieu::virtuel(zip, "été", "C:\\a\\b.zip\\été")
+                } else if i == 9 {
+                    Lieu::reseau()
                 } else {
                     Lieu::Dossier(format!("C:\\été {i}").into())
                 },

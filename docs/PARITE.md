@@ -133,7 +133,7 @@ Cette matrice dit ce que « 100 % fonctionnel » veut dire : toutes les lignes s
 
 | N° | Fonction | Prio | Phase | API visée | Statut | Test qui la prouve | État |
 |---|---|---|---|---|---|---|---|
-| FIC-01 | Parcourir tout l'espace de noms du Shell | P0 | 1 | `IShellItem2`, `IEnumShellItems`, PIDL | D | Ce PC, bibliothèques, réseau, téléphone, archive | ⬜ |
+| FIC-01 | Parcourir tout l'espace de noms du Shell | P0 | 1 | `IShellItem2`, `IEnumShellItems`, PIDL | D | Ce PC, bibliothèques, réseau, téléphone, archive | 🟡 |
 | FIC-02 | 100 000 fichiers sans blocage | P0 | 1 | `GetFileInformationByHandleEx`, voie rapide pour les disques locaux | D | Premier lot en moins de 100 ms, aucun blocage au-delà de 16 ms | 🟡 |
 | FIC-03 | Vues détails, liste, icônes, vignettes | P0 | 1 | Modèle propre à Outreverre | D | Changement de vue sans perte de sélection | 🟡 |
 | FIC-04 | Tri, groupes, filtres | P0 | 1 | `StrCmpLogicalW`, `IPropertyStore` | D | Tests par propriétés : ordre total et stable | 🟡 |

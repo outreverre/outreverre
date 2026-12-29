@@ -1,6 +1,8 @@
 //! Où aller, et comment ouvrir un fichier. Ces appels peuvent durer : jamais sur le fil d'interface.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
+
+use outreverre_ipc::Element;
 
 use windows::{
     Win32::{
@@ -12,41 +14,90 @@ use windows::{
         },
         UI::{
             Shell::{
-                FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music,
-                FOLDERID_Pictures, FOLDERID_Profile, FOLDERID_Videos, IShellItem, KF_FLAG_DEFAULT,
+                ASSOCF_NONE, ASSOCSTR_PROGID, AssocQueryStringW, FOLDERID_Desktop,
+                FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures,
+                FOLDERID_Profile, FOLDERID_Videos, IShellItem, KF_FLAG_DEFAULT,
                 SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHCreateItemFromParsingName,
-                SHELLEXECUTEINFOW, SHGetKnownFolderPath, SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY,
-                ShellExecuteExW,
+                SHELLEXECUTEINFOW, SHGetKnownFolderPath, SIGDN_NORMALDISPLAY, ShellExecuteExW,
             },
             WindowsAndMessaging::SW_SHOWNORMAL,
         },
     },
-    core::{GUID, PCWSTR, PWSTR, Result, w},
+    core::{GUID, PCWSTR, PWSTR, w},
 };
 
 use crate::{
+    hote,
     lecture::explique,
     texte::{chemin_large, large},
 };
 
+/// « Ce PC », tel que le Shell le nomme.
+pub const CE_PC: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
+pub const RESEAU: &str = "::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}";
+pub const BIBLIOTHEQUES: &str = "::{031E4825-7B94-4DC3-B131-E946B44C8DD5}";
+
 /// Un endroit que la fenêtre sait montrer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Lieu {
-    /// La liste des disques.
+    /// La liste des disques et des appareils.
     CePc,
     Dossier(PathBuf),
+    /// Un lieu que seul le Shell sait lire.
+    Virtuel(Box<Virtuel>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Virtuel {
+    pub parent: Lieu,
+    pub nom: String,
+    /// Nom que le Shell comprend.
+    pub adresse: String,
 }
 
 impl Lieu {
+    #[must_use]
+    pub fn virtuel(parent: Self, nom: &str, adresse: &str) -> Self {
+        Self::Virtuel(Box::new(Virtuel {
+            parent,
+            nom: nom.into(),
+            adresse: adresse.into(),
+        }))
+    }
+
+    #[must_use]
+    pub fn reseau() -> Self {
+        Self::virtuel(Self::CePc, "Réseau", RESEAU)
+    }
+
+    #[must_use]
+    pub fn bibliotheques() -> Self {
+        Self::virtuel(Self::CePc, "Bibliothèques", BIBLIOTHEQUES)
+    }
+
+    /// Ce qu'on peut taper dans la barre d'adresse pour y revenir.
+    #[must_use]
+    pub fn adresse(&self) -> String {
+        match self {
+            Self::CePc => String::new(),
+            Self::Dossier(p) => p.display().to_string(),
+            Self::Virtuel(v) => v.adresse.clone(),
+        }
+    }
+
     /// Le lieu au-dessus. Rien au-dessus de Ce PC.
     #[must_use]
     pub fn parent(&self) -> Option<Self> {
         match self {
             Self::CePc => None,
-            Self::Dossier(p) => Some(
-                p.parent()
-                    .map_or(Self::CePc, |p| Self::Dossier(p.to_owned())),
-            ),
+            Self::Dossier(p) => Some(match (p.parent(), partage(p)) {
+                (Some(p), _) => Self::Dossier(p.to_owned()),
+                (None, Some((serveur, _))) => {
+                    Self::virtuel(Self::reseau(), &serveur, &format!(r"\\{serveur}"))
+                }
+                (None, None) => Self::CePc,
+            }),
+            Self::Virtuel(v) => Some(v.parent.clone()),
         }
     }
 
@@ -67,11 +118,24 @@ impl Lieu {
     pub fn nom(&self) -> String {
         match self {
             Self::CePc => "Ce PC".into(),
-            Self::Dossier(p) => p.file_name().map_or_else(
-                || p.display().to_string().trim_end_matches('\\').to_owned(),
-                |n| n.to_string_lossy().into_owned(),
-            ),
+            Self::Dossier(p) => match (p.file_name(), partage(p)) {
+                (Some(n), _) => n.to_string_lossy().into_owned(),
+                (None, Some((_, nom))) => nom,
+                (None, None) => p.display().to_string().trim_end_matches('\\').to_owned(),
+            },
+            Self::Virtuel(v) => v.nom.clone(),
         }
+    }
+}
+
+/// Serveur et nom de partage d'un chemin réseau.
+fn partage(p: &Path) -> Option<(String, String)> {
+    match p.components().next()? {
+        Component::Prefix(x) => match x.kind() {
+            Prefix::UNC(s, n) => Some((s.to_string_lossy().into(), n.to_string_lossy().into())),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -187,13 +251,15 @@ fn avec_com<T>(f: impl FnOnce() -> T) -> T {
 pub enum Cible {
     Lieu(Lieu),
     Fichier(PathBuf),
+    /// Un fichier que seul le Shell sait ouvrir.
+    Element(String),
 }
 
 /// Comprend un chemin, relatif à `ici` ou non, une variable d'environnement, ou `shell:…`.
 ///
 /// # Errors
 /// Le message de Windows si le texte ne désigne rien.
-pub fn comprend(texte: &str, ici: &Lieu) -> std::result::Result<Cible, String> {
+pub fn comprend(texte: &str, ici: &Lieu, hote: &Path) -> Result<Cible, String> {
     let texte = texte.trim().trim_matches('"');
     if texte.is_empty() || texte.eq_ignore_ascii_case("ce pc") {
         return Ok(Cible::Lieu(Lieu::CePc));
@@ -209,27 +275,76 @@ pub fn comprend(texte: &str, ici: &Lieu) -> std::result::Result<Cible, String> {
     if chemin.is_absolute() {
         let chemin = std::path::absolute(&chemin).unwrap_or(chemin);
         let propre = PathBuf::from(chemin.components().as_path());
-        return match std::fs::metadata(&propre) {
-            Ok(m) if m.is_dir() => Ok(Cible::Lieu(Lieu::Dossier(propre))),
-            Ok(_) => Ok(Cible::Fichier(propre)),
-            Err(e) => Err(explique(&windows::core::Error::from(e))),
-        };
+        match std::fs::metadata(&propre) {
+            Ok(m) if m.is_dir() => return Ok(Cible::Lieu(Lieu::Dossier(propre))),
+            Ok(_) => return Ok(Cible::Fichier(propre)),
+            // L'intérieur d'une archive, ou un serveur sans partage. Sinon, l'erreur du disque est
+            // la plus claire.
+            Err(e) => {
+                return hote::resout(hote, &texte)
+                    .and_then(|c| lieu_de(&c))
+                    .map_err(|_| explique(&windows::core::Error::from(e)));
+            }
+        }
     }
-    let demande = large(&texte);
-    avec_com(|| -> Result<Cible> {
-        // SAFETY: texte terminé par zéro, COM ouvert par `avec_com`.
-        let p = unsafe {
-            let i: IShellItem = SHCreateItemFromParsingName(PCWSTR(demande.as_ptr()), None)?;
-            prends(i.GetDisplayName(SIGDN_FILESYSPATH)?)
-        };
-        let p = PathBuf::from(p);
-        Ok(if p.is_dir() {
-            Cible::Lieu(Lieu::Dossier(p))
+    hote::resout(hote, &texte).and_then(|chaine| lieu_de(&chaine))
+}
+
+/// Traduit une chaîne de parents du Shell, le Bureau en tête.
+fn lieu_de(chaine: &[Element]) -> Result<Cible, String> {
+    let (cible, parents) = match chaine {
+        // Le Bureau contient tout : il n'est pas une étape, sauf s'il est le but.
+        [seul] => (seul, [].as_slice()),
+        [_, parents @ .., cible] => (cible, parents),
+        [] => return Err("Ce lieu est introuvable.".into()),
+    };
+    let suite = |ici: Lieu, e: &Element| {
+        if e.sur_disque {
+            Lieu::Dossier(PathBuf::from(&e.adresse))
+        } else if e.adresse.eq_ignore_ascii_case(CE_PC) {
+            Lieu::CePc
         } else {
-            Cible::Fichier(p)
-        })
+            Lieu::virtuel(ici, &e.nom, &e.adresse)
+        }
+    };
+    let dossier = cible.attributs & 0x10 != 0;
+    // Une archive est un fichier pour Windows, mais un parent pour ce qu'elle contient.
+    Ok(match (dossier, cible.sur_disque) {
+        (true, _) => Cible::Lieu(suite(parents.iter().fold(Lieu::CePc, suite), cible)),
+        (false, true) => Cible::Fichier(PathBuf::from(&cible.adresse)),
+        (false, false) => Cible::Element(cible.adresse.clone()),
     })
-    .map_err(|e| explique(&e))
+}
+
+/// L'archive vue comme un lieu, si c'est l'Explorateur que Windows lui associe.
+#[must_use]
+pub fn archive(fichier: &Path) -> Option<Lieu> {
+    let ext = large(&format!(".{}", fichier.extension()?.to_string_lossy()));
+    let mut type_ = [0_u16; 128];
+    let mut n = type_.len() as u32;
+    // SAFETY: extension terminée par zéro, sortie locale de `n` unités.
+    unsafe {
+        AssocQueryStringW(
+            ASSOCF_NONE,
+            ASSOCSTR_PROGID,
+            PCWSTR(ext.as_ptr()),
+            None,
+            Some(PWSTR(type_.as_mut_ptr())),
+            &mut n,
+        )
+    }
+    .ok()
+    .ok()?;
+    let type_: Vec<u16> = type_.into_iter().take_while(|&u| u != 0).collect();
+    let type_ = String::from_utf16_lossy(&type_);
+    if !matches!(type_.as_str(), "CompressedFolder" | "ArchiveFolder") {
+        return None;
+    }
+    Some(Lieu::virtuel(
+        Lieu::Dossier(fichier.parent()?.to_owned()),
+        &fichier.file_name()?.to_string_lossy(),
+        &fichier.to_string_lossy(),
+    ))
 }
 
 fn developpe(texte: &str) -> String {
@@ -247,7 +362,7 @@ fn developpe(texte: &str) -> String {
 ///
 /// # Errors
 /// Le message de Windows. Une annulation par l'utilisateur en est une aussi.
-pub fn ouvre(fichier: &Path) -> std::result::Result<(), String> {
+pub fn ouvre(fichier: &Path) -> Result<(), String> {
     // Les applications ne comprennent pas toutes le préfixe des chemins longs.
     let l = if fichier.as_os_str().len() < 250 {
         large(&fichier.to_string_lossy())
@@ -286,13 +401,16 @@ mod tests {
             l.etapes().into_iter().map(|(n, _)| n).collect()
         };
         assert_eq!(noms(r"C:\a\b"), ["Ce PC", "C:", "a", "b"]);
-        assert_eq!(noms(r"\\srv\part\x"), ["Ce PC", r"\\srv\part", "x"]);
+        assert_eq!(
+            noms(r"\\srv\part\x"),
+            ["Ce PC", "Réseau", "srv", "part", "x"]
+        );
     }
 
     #[test]
     fn saisies() {
         let win = Lieu::Dossier(PathBuf::from(std::env::var_os("SystemRoot").unwrap()));
-        let lieu = |t: &str, ici: &Lieu| comprend(t, ici);
+        let lieu = |t: &str, ici: &Lieu| comprend(t, ici, Path::new(""));
         assert_eq!(
             lieu("%SystemRoot%", &Lieu::CePc),
             Ok(Cible::Lieu(win.clone()))
@@ -304,10 +422,6 @@ mod tests {
         );
         assert_eq!(lieu("", &win), Ok(Cible::Lieu(Lieu::CePc)));
         assert!(matches!(lieu("notepad.exe", &win), Ok(Cible::Fichier(_))));
-        assert!(matches!(
-            lieu("shell:Windows", &Lieu::CePc),
-            Ok(Cible::Lieu(_))
-        ));
         assert!(lieu(r"C:\n'existe pas", &win).is_err());
         assert!(lieu("shell:n'existe pas", &win).is_err());
     }

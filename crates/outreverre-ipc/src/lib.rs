@@ -115,6 +115,116 @@ impl Image {
     }
 }
 
+/// Plus long texte accepté, en octets.
+const TEXTE_MAX: u32 = 128 * 1024;
+/// Plus grand lot d'éléments.
+pub const LOT_MAX: usize = 1024;
+
+/// # Errors
+/// Si le tuyau est fermé, ou le texte trop long.
+pub fn ecrit_texte(w: &mut impl Write, t: &str) -> io::Result<()> {
+    let n = u32::try_from(t.len()).unwrap_or(u32::MAX);
+    if n > TEXTE_MAX {
+        return Err(faux("texte trop long"));
+    }
+    w.write_all(&n.to_le_bytes())?;
+    w.write_all(t.as_bytes())
+}
+
+/// # Errors
+/// Si le tuyau est fermé, ou le texte trop long.
+pub fn lit_texte(r: &mut impl Read) -> io::Result<String> {
+    let n = u32::from_le_bytes(lis(r)?);
+    if n > TEXTE_MAX {
+        return Err(faux("texte trop long"));
+    }
+    let mut t = vec![0; n as usize];
+    r.read_exact(&mut t)?;
+    String::from_utf8(t).map_err(|_| faux("texte illisible"))
+}
+
+/// Un élément d'un lieu du Shell.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Element {
+    pub nom: String,
+    pub adresse: String,
+    /// L'adresse est un chemin ordinaire.
+    pub sur_disque: bool,
+    pub taille: u64,
+    pub modifie: i64,
+    /// `FILE_ATTRIBUTE_*`, réduits à ce que le Shell sait dire.
+    pub attributs: u32,
+}
+
+/// Réponse à une demande de lecture : des lots, puis une fin ou une erreur.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Lecture {
+    Lot(Vec<Element>),
+    Fin,
+    /// Code `HRESULT` de Windows.
+    Erreur(i32),
+}
+
+impl Lecture {
+    /// # Errors
+    /// Si le tuyau est fermé, ou le lot trop grand.
+    pub fn ecrit(&self, w: &mut impl Write) -> io::Result<()> {
+        let mut t = Vec::new();
+        match self {
+            Self::Fin => t.push(0),
+            Self::Lot(v) => {
+                if v.len() > LOT_MAX {
+                    return Err(faux("lot trop grand"));
+                }
+                t.push(1);
+                t.extend((v.len() as u32).to_le_bytes());
+                for e in v {
+                    ecrit_texte(&mut t, &e.nom)?;
+                    ecrit_texte(&mut t, &e.adresse)?;
+                    t.push(u8::from(e.sur_disque));
+                    t.extend(e.taille.to_le_bytes());
+                    t.extend(e.modifie.to_le_bytes());
+                    t.extend(e.attributs.to_le_bytes());
+                }
+            }
+            Self::Erreur(c) => {
+                t.push(2);
+                t.extend(c.to_le_bytes());
+            }
+        }
+        w.write_all(&t)?;
+        w.flush()
+    }
+
+    /// # Errors
+    /// Si le tuyau est fermé, ou le message faux.
+    pub fn lit(r: &mut impl Read) -> io::Result<Self> {
+        Ok(match lis(r)? {
+            [0] => Self::Fin,
+            [1] => {
+                let n = u32::from_le_bytes(lis(r)?) as usize;
+                if n > LOT_MAX {
+                    return Err(faux("lot trop grand"));
+                }
+                let mut v = Vec::with_capacity(n);
+                for _ in 0..n {
+                    v.push(Element {
+                        nom: lit_texte(r)?,
+                        adresse: lit_texte(r)?,
+                        sur_disque: lis(r)? != [0],
+                        taille: u64::from_le_bytes(lis(r)?),
+                        modifie: i64::from_le_bytes(lis(r)?),
+                        attributs: u32::from_le_bytes(lis(r)?),
+                    });
+                }
+                Self::Lot(v)
+            }
+            [2] => Self::Erreur(i32::from_le_bytes(lis(r)?)),
+            _ => return Err(faux("message inconnu")),
+        })
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -149,5 +259,29 @@ mod tests {
         assert!(DemandeImage::lit(&mut [0xff_u8; 64].as_slice()).is_err());
         assert!(Image::lit(&mut [2_u8, 0, 2, 0, 1].as_slice()).is_err());
         assert!(DemandeImage::lit(&mut [].as_slice()).is_err());
+        assert!(Lecture::lit(&mut [0xff_u8; 64].as_slice()).is_err());
+        assert!(Lecture::lit(&mut [1_u8, 255, 255, 255, 255].as_slice()).is_err());
+        assert!(Lecture::lit(&mut [1_u8, 1, 0, 0, 0, 1, 0, 0, 0, 0xff].as_slice()).is_err());
+    }
+
+    #[test]
+    fn lecture_aller_et_retour() {
+        let e = Element {
+            nom: "Été".into(),
+            adresse: "::{x}\\é".into(),
+            sur_disque: true,
+            taille: 5,
+            modifie: -1,
+            attributs: 16,
+        };
+        for l in [
+            Lecture::Lot(vec![e.clone(), e]),
+            Lecture::Fin,
+            Lecture::Erreur(-5),
+        ] {
+            let mut t = Vec::new();
+            l.ecrit(&mut t).unwrap();
+            assert_eq!(Lecture::lit(&mut t.as_slice()).unwrap(), l);
+        }
     }
 }

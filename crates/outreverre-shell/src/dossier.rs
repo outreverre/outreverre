@@ -2,7 +2,7 @@
 
 use std::{
     os::windows::io::AsRawHandle,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering::Relaxed},
@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use outreverre_core::{Liste, Modele, Tri};
+use outreverre_core::{Entree, Liste, Modele, Tri};
 use windows::Win32::{
     Foundation::{HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::{
@@ -20,7 +20,10 @@ use windows::Win32::{
     },
 };
 
-use crate::lecture::{Lecteur, Nouvelles, Poignee, Suivi, explique};
+use crate::{
+    hote::Catalogue,
+    lecture::{Lecteur, Nouvelles, Poignee, Suivi, explique},
+};
 
 /// Délai entre deux publications pendant une lecture longue ou une rafale de changements.
 const CADENCE: Duration = Duration::from_millis(150);
@@ -73,7 +76,7 @@ impl Dossier {
     /// Si Windows ne peut créer ni l'événement ni le fil. Un dossier illisible, lui, se voit dans
     /// [`Etat::Erreur`].
     pub fn ouvre(
-        chemin: PathBuf,
+        source: impl Into<Source>,
         tri: Tri,
         caches: bool,
         publie: impl Fn(Vue) + Send + 'static,
@@ -84,6 +87,7 @@ impl Dossier {
             arret: AtomicBool::new(false),
         });
         let p = Arc::clone(&partage);
+        let source = source.into();
         let fil = std::thread::Builder::new()
             .name("dossier".into())
             .spawn(move || {
@@ -93,7 +97,7 @@ impl Dossier {
                     publie,
                     derniere: None,
                 }
-                .tourne(&chemin);
+                .tourne(&source);
             })?;
         Ok(Self { partage, fil })
     }
@@ -133,6 +137,57 @@ impl Drop for Dossier {
         // sans lecture en cours, l'appel échoue et c'est sans conséquence.
         unsafe {
             let _ = CancelSynchronousIo(HANDLE(self.fil.as_raw_handle()));
+        }
+    }
+}
+
+/// D'où vient une liste.
+#[derive(Debug, Clone)]
+pub enum Source {
+    Disque(PathBuf),
+    /// Un lieu du Shell, lu par le programme `hote`.
+    Shell {
+        hote: PathBuf,
+        adresse: String,
+    },
+}
+
+impl From<PathBuf> for Source {
+    fn from(p: PathBuf) -> Self {
+        Self::Disque(p)
+    }
+}
+
+impl Source {
+    fn lecture(&self) -> Result<Lecture, String> {
+        match self {
+            Self::Disque(p) => Lecteur::new(p)
+                .map(Lecture::Disque)
+                .map_err(|e| explique(&e)),
+            Self::Shell { hote, adresse } => Catalogue::new(hote, adresse).map(Lecture::Shell),
+        }
+    }
+
+    /// Un lieu du Shell ne se suit pas encore.
+    fn suivi(&self) -> Option<Suivi> {
+        match self {
+            Self::Disque(p) => Suivi::new(p).ok(),
+            Self::Shell { .. } => None,
+        }
+    }
+}
+
+enum Lecture {
+    Disque(Lecteur),
+    Shell(Catalogue),
+}
+
+impl Lecture {
+    /// Le prochain lot. Vide si un lieu lent n'a encore rien rendu.
+    fn suite(&mut self) -> Result<Option<Vec<Entree>>, String> {
+        match self {
+            Self::Disque(l) => l.suite().map_err(|e| explique(&e)),
+            Self::Shell(c) => c.suite(CADENCE),
         }
     }
 }
@@ -187,23 +242,24 @@ impl<F: Fn(Vue)> Fil<F> {
     }
 
     /// Première lecture : montre le premier lot tout de suite, puis à cadence fixe.
-    fn lit(&mut self, chemin: &Path) -> windows::core::Result<()> {
-        let mut lecteur = Lecteur::new(chemin)?;
+    fn lit(&mut self, source: &Source) -> Result<(), String> {
+        let mut lecteur = source.lecture()?;
         while let Some(lot) = lecteur.suite()? {
+            let vide = lot.is_empty();
             lot.into_iter().for_each(|e| self.modele.ajoute(e));
             if self.arret() {
                 break;
             }
             let (change, _) = self.obeit();
-            if change || !self.trop_tot() {
+            if change || (!vide && !self.trop_tot()) {
                 self.montre(Etat::EnCours);
             }
         }
         Ok(())
     }
 
-    fn relit(&mut self, chemin: &Path) -> windows::core::Result<()> {
-        let mut lecteur = Lecteur::new(chemin)?;
+    fn relit(&mut self, source: &Source) -> Result<(), String> {
+        let mut lecteur = source.lecture()?;
         let mut tout = Vec::new();
         while let Some(lot) = lecteur.suite()? {
             tout.extend(lot);
@@ -215,10 +271,10 @@ impl<F: Fn(Vue)> Fil<F> {
         Ok(())
     }
 
-    fn tourne(mut self, chemin: &Path) {
-        let mut suivi = Suivi::new(chemin).ok();
-        let mut etat = match self.lit(chemin) {
-            Err(e) => Etat::Erreur(explique(&e)),
+    fn tourne(mut self, source: &Source) {
+        let mut suivi = source.suivi();
+        let mut etat = match self.lit(source) {
+            Err(e) => Etat::Erreur(e),
             Ok(()) if suivi.is_some() => Etat::Pret,
             Ok(()) => Etat::NonSuivi,
         };
@@ -242,7 +298,7 @@ impl<F: Fn(Vue)> Fil<F> {
                 let (change, relire) = self.obeit();
                 if relire {
                     // Un dossier revenu, ou un volume muet : on retente aussi le suivi.
-                    suivi = suivi.or_else(|| Suivi::new(chemin).ok());
+                    suivi = suivi.or_else(|| source.suivi());
                     a_relire = true;
                     echeance = Some(Instant::now());
                 }
@@ -272,10 +328,10 @@ impl<F: Fn(Vue)> Fil<F> {
             if echeance.is_some_and(|e| e <= Instant::now()) {
                 echeance = None;
                 if std::mem::take(&mut a_relire) {
-                    etat = match self.relit(chemin) {
+                    etat = match self.relit(source) {
                         Err(e) => {
                             self.modele.remplace(Vec::new());
-                            Etat::Erreur(explique(&e))
+                            Etat::Erreur(e)
                         }
                         Ok(()) if suivi.is_some() => Etat::Pret,
                         Ok(()) => Etat::NonSuivi,

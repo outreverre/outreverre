@@ -111,6 +111,7 @@ fn entree(nom: Vec<u16>, taille: i64, modifie: i64, attributs: u32) -> Entree {
         taille: u64::try_from(taille).unwrap_or(0),
         modifie,
         attributs,
+        adresse: None,
     }
 }
 

@@ -16,17 +16,17 @@ use gpui::{
     ScrollHandle, ScrollStrategy, Stateful, Subscription, TitlebarOptions, Window, WindowBounds,
     WindowControlArea, WindowOptions, div, img, point, prelude::*, px, size, uniform_list,
 };
-use outreverre_core::{Cle, Entree, Sens, Tri};
+use outreverre_core::{Adresse, Cle, Entree, Sens, Tri};
 use outreverre_shell::{
-    Etat, Lieu,
-    lieux::{self, Cible, Disque},
+    Etat, Lieu, hote,
+    lieux::{self, Cible},
     texte::date_courte,
 };
 
 use crate::{
     icones::Icones,
     memoire::Memoire,
-    onglet::{Affichage, Nouvelle, Onglet, Souvenir, ailleurs},
+    onglet::{Affichage, Nouvelle, Onglet, Poste, Souvenir, ailleurs, lit_ce_pc},
     saisie::{Geste, Saisie},
     theme,
 };
@@ -57,7 +57,7 @@ struct Fenetre {
     fermes: Vec<Souvenir>,
     numeros: u64,
     memoire: Option<Memoire>,
-    disques: Vec<Disque>,
+    poste: Poste,
     personnels: Vec<(String, PathBuf)>,
     mode: Mode,
     saisie: Entity<Saisie>,
@@ -116,7 +116,10 @@ impl Fenetre {
                 if let Some(a) = a {
                     // La première ouverture porte le numéro 1.
                     ailleurs(&envoi, move || {
-                        Some(Nouvelle::Cible(1, lieux::comprend(&a, &Lieu::CePc)))
+                        Some(Nouvelle::Cible(
+                            1,
+                            lieux::comprend(&a, &Lieu::CePc, &hote::programme()),
+                        ))
                     });
                 }
                 (Vec::new(), 0, None)
@@ -142,7 +145,7 @@ impl Fenetre {
             fermes: Vec::new(),
             numeros: 0,
             memoire,
-            disques: Vec::new(),
+            poste: Poste::default(),
             personnels: Vec::new(),
             mode: Mode::Liste,
             saisie,
@@ -186,22 +189,31 @@ impl Fenetre {
             Nouvelle::Icone(c, i) => self.icones.recoit(c, i, cx),
             Nouvelle::Personnels(p) => self.personnels = p,
             Nouvelle::Disques(d) => {
-                self.disques = d;
-                for o in self.rangs.iter_mut().flatten().chain([&mut self.o]) {
-                    if o.charge && *o.lieux.actuel() == Lieu::CePc {
-                        o.montre_les_disques(&self.disques);
-                    }
-                }
+                self.poste.disques = d;
+                self.montre_ce_pc();
+            }
+            Nouvelle::Appareils(a) => {
+                self.poste.appareils = a;
+                self.montre_ce_pc();
             }
             Nouvelle::Cible(o, c) if o == self.o.ouverture => match c {
                 Ok(Cible::Lieu(l)) => self.va(l),
                 Ok(Cible::Fichier(p)) => self.lance(p),
+                Ok(Cible::Element(a)) => self.lance_element(a),
                 Err(m) => self.o.message = Some(m),
             },
             Nouvelle::Echec(o, m) if o == self.o.ouverture => self.o.message = Some(m),
             Nouvelle::Cible(..) | Nouvelle::Echec(..) => return,
         }
         cx.notify();
+    }
+
+    fn montre_ce_pc(&mut self) {
+        for o in self.rangs.iter_mut().flatten().chain([&mut self.o]) {
+            if o.charge && *o.lieux.actuel() == Lieu::CePc {
+                o.montre_ce_pc(&self.poste);
+            }
+        }
     }
 
     // Onglets
@@ -292,7 +304,7 @@ impl Fenetre {
     fn charge(&mut self) {
         self.numeros += 1;
         self.mode = Mode::Liste;
-        self.o.charge(self.numeros, &self.envoi, &self.disques);
+        self.o.charge(self.numeros, &self.envoi, &self.poste);
         self.note();
     }
 
@@ -308,6 +320,7 @@ impl Fenetre {
     fn nom_dans(&self, ici: &Lieu, parent: &Lieu) -> Option<String> {
         match (ici, parent) {
             (Lieu::Dossier(p), Lieu::CePc) => self
+                .poste
                 .disques
                 .iter()
                 .find(|d| d.racine == *p)
@@ -335,7 +348,7 @@ impl Fenetre {
     fn relit(&mut self) {
         match &self.o.dossier {
             Some(d) => d.relit(),
-            None => ailleurs(&self.envoi, || Some(Nouvelle::Disques(lieux::disques()))),
+            None => lit_ce_pc(&self.envoi),
         }
     }
 
@@ -343,19 +356,40 @@ impl Fenetre {
         self.o.message = None;
         let o = self.o.ouverture;
         ailleurs(&self.envoi, move || {
-            lieux::ouvre(&p).err().map(|m| Nouvelle::Echec(o, m))
+            // Une archive s'ouvre ici si Windows l'aurait ouverte dans l'Explorateur.
+            match lieux::archive(&p) {
+                Some(l) => Some(Nouvelle::Cible(o, Ok(Cible::Lieu(l)))),
+                None => lieux::ouvre(&p).err().map(|m| Nouvelle::Echec(o, m)),
+            }
+        });
+    }
+
+    fn lance_element(&mut self, adresse: String) {
+        self.o.message = None;
+        let o = self.o.ouverture;
+        ailleurs(&self.envoi, move || {
+            let r = hote::ouvre(&hote::programme(), &adresse);
+            r.err().map(|m| Nouvelle::Echec(o, m))
         });
     }
 
     /// Ce que désigne une ligne : un lieu où aller, ou un fichier à ouvrir.
     fn cible(&self, rang: usize) -> Option<Cible> {
         let e = self.o.vue.liste.entree(rang)?;
-        let Lieu::Dossier(ici) = self.o.lieux.actuel() else {
-            let d = self.disques.iter().find(|d| *d.nom == *e.nom)?;
-            return Some(Cible::Lieu(Lieu::Dossier(d.racine.clone())));
+        let ici = self.o.lieux.actuel();
+        let dossier = e.est_dossier();
+        let p = match (&e.adresse, ici) {
+            (Some(Adresse::Shell(a)), _) if dossier => {
+                return Some(Cible::Lieu(Lieu::virtuel(ici.clone(), &e.nom, a)));
+            }
+            (Some(Adresse::Shell(a)), _) => return Some(Cible::Element(a.to_string())),
+            (None, Lieu::CePc) => {
+                let d = self.poste.disques.iter().find(|d| *d.nom == *e.nom)?;
+                d.racine.clone()
+            }
+            _ => chemin(ici, e),
         };
-        let p = chemin(&Lieu::Dossier(ici.clone()), e);
-        Some(if e.est_dossier() {
+        Some(if dossier {
             Cible::Lieu(Lieu::Dossier(p))
         } else {
             Cible::Fichier(p)
@@ -366,6 +400,7 @@ impl Fenetre {
         match self.cible(rang) {
             Some(Cible::Lieu(l)) => self.va(l),
             Some(Cible::Fichier(p)) => self.lance(p),
+            Some(Cible::Element(a)) => self.lance_element(a),
             None => {}
         }
     }
@@ -398,7 +433,7 @@ impl Fenetre {
         self.note();
         match &self.o.dossier {
             Some(d) => d.trie(self.o.tri),
-            None => self.o.montre_les_disques(&self.disques),
+            None => self.o.montre_ce_pc(&self.poste),
         }
     }
 
@@ -407,7 +442,7 @@ impl Fenetre {
             self.o.filtre = texte.to_owned();
             match &self.o.dossier {
                 Some(d) => d.filtre(self.o.filtre.clone()),
-                None => self.o.montre_les_disques(&self.disques),
+                None => self.o.montre_ce_pc(&self.poste),
             }
         }
     }
@@ -415,7 +450,7 @@ impl Fenetre {
     fn edite(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.mode = mode;
         let texte = match (mode, self.o.lieux.actuel()) {
-            (Mode::Adresse, Lieu::Dossier(p)) => p.display().to_string(),
+            (Mode::Adresse, l) => l.adresse(),
             (Mode::Filtre, _) => self.o.filtre.clone(),
             _ => String::new(),
         };
@@ -442,7 +477,10 @@ impl Fenetre {
                     let ici = self.o.lieux.actuel().clone();
                     let o = self.o.ouverture;
                     ailleurs(&self.envoi, move || {
-                        Some(Nouvelle::Cible(o, lieux::comprend(&texte, &ici)))
+                        Some(Nouvelle::Cible(
+                            o,
+                            lieux::comprend(&texte, &ici, &hote::programme()),
+                        ))
                     });
                 } else if mode == Mode::Filtre && *fin == Geste::Annule {
                     self.filtre_par("");
@@ -492,10 +530,7 @@ impl Fenetre {
                 }
             }
             ("n", true, false) => {
-                let ici = match self.o.lieux.actuel() {
-                    Lieu::Dossier(p) => Some(p.display().to_string()),
-                    Lieu::CePc => None,
-                };
+                let ici = Some(self.o.lieux.actuel().adresse());
                 cx.defer(move |cx| ouvre(Depart::Adresse(ici), true, cx));
             }
             ("w" | "f4", true, false) => self.ferme(self.courant, window),
@@ -840,7 +875,8 @@ impl Fenetre {
 
     fn acces(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let ici = self.o.lieux.actuel();
-        let entrees = [("Ce PC".to_owned(), Lieu::CePc)].into_iter().chain(
+        let fixes = [Lieu::CePc, Lieu::reseau(), Lieu::bibliotheques()].map(|l| (l.nom(), l));
+        let entrees = fixes.into_iter().chain(
             self.personnels
                 .iter()
                 .map(|(n, p)| (n.clone(), Lieu::Dossier(p.clone()))),
@@ -1017,14 +1053,24 @@ impl Fenetre {
 
     /// L'image de Windows, ou notre dessin en attendant. Les dossiers gardent le nôtre.
     fn icone(&mut self, e: &Entree, k: f32, window: &Window) -> Div {
-        if e.est_dossier() {
+        let lieu = self.o.lieux.actuel();
+        // Un téléphone, une machine du réseau : leur icône dit ce que c'est.
+        let carrefour = match lieu {
+            Lieu::CePc => true,
+            Lieu::Virtuel(v) => v.adresse == lieux::RESEAU,
+            Lieu::Dossier(_) => false,
+        };
+        let appareil = carrefour && matches!(e.adresse, Some(Adresse::Shell(_)));
+        if e.est_dossier() && !appareil {
             return theme::dossier(k);
         }
         let grande = k > 1.0;
         let cote = if grande { 52.0 } else { 20.0 };
         let pixels = (cote * window.scale_factor()).round().clamp(16.0, 512.0) as u16;
-        let lieu = self.o.lieux.actuel();
-        match self.icones.prends(e, || chemin(lieu, e), pixels, grande) {
+        match self
+            .icones
+            .prends(e, || chemin(lieu, e), pixels, grande, appareil)
+        {
             Some(i) => div()
                 .size(px(cote))
                 .flex_none()
@@ -1530,13 +1576,16 @@ impl Render for Fenetre {
 
 /// Chemin d'un élément, sans perdre un nom que l'Unicode ne sait pas écrire.
 fn chemin(lieu: &Lieu, e: &Entree) -> PathBuf {
+    if let Some(Adresse::Disque(a) | Adresse::Shell(a)) = &e.adresse {
+        return PathBuf::from(&**a);
+    }
     let nom = match &e.brut {
         Some(b) => OsString::from_wide(b),
         None => OsString::from(&*e.nom),
     };
     match lieu {
         Lieu::Dossier(d) => d.join(nom),
-        Lieu::CePc => nom.into(),
+        Lieu::CePc | Lieu::Virtuel(_) => nom.into(),
     }
 }
 

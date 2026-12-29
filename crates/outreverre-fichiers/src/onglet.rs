@@ -4,9 +4,9 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use async_channel::Sender;
 use gpui::{RenderImage, ScrollStrategy, UniformListScrollHandle};
-use outreverre_core::{Entree, Historique, Modele, Selection, Tri};
+use outreverre_core::{Adresse, Entree, Historique, Modele, Selection, Tri};
 use outreverre_shell::{
-    Dossier, Etat, Lieu, Vue,
+    Dossier, Etat, Lieu, Source, Vue, hote,
     lieux::{self, Cible, Disque},
     texte::cle_de_tri,
 };
@@ -17,10 +17,31 @@ use crate::icones::Cle;
 pub(crate) enum Nouvelle {
     Vue(u64, Vue),
     Disques(Vec<Disque>),
+    Appareils(Vec<Entree>),
     Personnels(Vec<(String, PathBuf)>),
     Cible(u64, Result<Cible, String>),
     Echec(u64, String),
     Icone(Cle, Option<Arc<RenderImage>>),
+}
+
+/// Ce que contient Ce PC.
+#[derive(Default)]
+pub(crate) struct Poste {
+    pub(crate) disques: Vec<Disque>,
+    /// Téléphones, appareils photo : ce que le Shell y ajoute.
+    pub(crate) appareils: Vec<Entree>,
+}
+
+/// Les disques d'abord, les appareils quand le Shell a répondu.
+pub(crate) fn lit_ce_pc(envoi: &Sender<Nouvelle>) {
+    ailleurs(envoi, || Some(Nouvelle::Disques(lieux::disques())));
+    ailleurs(envoi, || {
+        let v = hote::contenu(&hote::programme(), lieux::CE_PC).ok()?;
+        let appareil = |e: &Entree| matches!(e.adresse, Some(Adresse::Shell(_)));
+        Some(Nouvelle::Appareils(
+            v.into_iter().filter(appareil).collect(),
+        ))
+    });
 }
 
 /// Lance un travail qui peut durer, hors du fil d'interface.
@@ -159,10 +180,10 @@ impl Onglet {
     }
 
     /// Ce PC est une liste comme une autre : le clavier et la sélection y marchent pareil.
-    pub(crate) fn montre_les_disques(&mut self, disques: &[Disque]) {
+    pub(crate) fn montre_ce_pc(&mut self, poste: &Poste) {
         let mut m = Modele::new(self.tri, true);
         m.filtre(&self.filtre);
-        for d in disques {
+        for d in &poste.disques {
             let nom: Vec<u16> = d.nom.encode_utf16().collect();
             m.ajoute(Entree {
                 cle: cle_de_tri(&nom),
@@ -171,7 +192,11 @@ impl Onglet {
                 taille: d.total,
                 modifie: 0,
                 attributs: 0x10,
+                adresse: None,
             });
+        }
+        for a in &poste.appareils {
+            m.ajoute(a.clone());
         }
         self.recoit(Vue {
             liste: Arc::new(m.liste()),
@@ -180,7 +205,7 @@ impl Onglet {
     }
 
     /// Ouvre le lieu actuel, sous un numéro neuf.
-    pub(crate) fn charge(&mut self, numero: u64, envoi: &Sender<Nouvelle>, disques: &[Disque]) {
+    pub(crate) fn charge(&mut self, numero: u64, envoi: &Sender<Nouvelle>, poste: &Poste) {
         self.ouverture = numero;
         self.charge = true;
         self.dossier = None;
@@ -193,12 +218,19 @@ impl Onglet {
             etat: Etat::EnCours,
         };
         self.defilement.scroll_to_item(0, ScrollStrategy::Top);
-        let Lieu::Dossier(p) = self.lieux.actuel() else {
-            self.montre_les_disques(disques);
-            return ailleurs(envoi, || Some(Nouvelle::Disques(lieux::disques())));
+        let source = match self.lieux.actuel() {
+            Lieu::CePc => {
+                self.montre_ce_pc(poste);
+                return lit_ce_pc(envoi);
+            }
+            Lieu::Dossier(p) => Source::Disque(p.clone()),
+            Lieu::Virtuel(v) => Source::Shell {
+                hote: hote::programme(),
+                adresse: v.adresse.clone(),
+            },
         };
         let envoi = envoi.clone();
-        let d = Dossier::ouvre(p.clone(), self.tri, self.caches, move |v| {
+        let d = Dossier::ouvre(source, self.tri, self.caches, move |v| {
             let _ = envoi.send_blocking(Nouvelle::Vue(numero, v));
         });
         match d {

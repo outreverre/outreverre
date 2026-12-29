@@ -10,12 +10,6 @@ use windows::{
             BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS,
             DeleteDC, DeleteObject, GetDIBits, GetObjectW, HBITMAP,
         },
-        System::{
-            Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
-            Diagnostics::Debug::{
-                SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SEM_NOOPENFILEERRORBOX, SetErrorMode,
-            },
-        },
         UI::Shell::{
             IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_ICONONLY,
             SIIGBF_RESIZETOFIT,
@@ -25,12 +19,6 @@ use windows::{
 };
 
 pub(crate) fn sert(entree: &mut impl Read, sortie: &mut impl Write) -> io::Result<()> {
-    // SAFETY: réglages de ce processus, avant tout autre appel. Aucune boîte d'erreur ne doit
-    // s'afficher pour une extension qui plante, ni pour un lecteur vide.
-    unsafe {
-        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-    }
     loop {
         let d = DemandeImage::lit(entree)?;
         image(d).unwrap_or_default().ecrit(sortie)?;
@@ -38,13 +26,7 @@ pub(crate) fn sert(entree: &mut impl Read, sortie: &mut impl Write) -> io::Resul
 }
 
 fn image(d: DemandeImage) -> Result<Image> {
-    // Pannes provoquées, pour les tests seulement.
-    #[cfg(debug_assertions)]
-    match String::from_utf16_lossy(&d.chemin).as_str() {
-        "?plante" => std::process::abort(),
-        "?fige" => std::thread::sleep(std::time::Duration::from_secs(3600)),
-        _ => {}
-    }
+    crate::panne(&String::from_utf16_lossy(&d.chemin));
     let mut chemin = d.chemin;
     chemin.push(0);
     let cote = i32::from(d.cote);

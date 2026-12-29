@@ -4,9 +4,9 @@ use std::{collections::HashMap, os::windows::ffi::OsStrExt, path::PathBuf, sync:
 
 use async_channel::Sender;
 use gpui::{App, RenderImage};
-use outreverre_core::Entree;
+use outreverre_core::{Adresse, Entree};
 use outreverre_ipc::{DemandeImage, Image};
-use outreverre_shell::images::Images;
+use outreverre_shell::{hote, images::Images};
 
 use crate::onglet::Nouvelle;
 
@@ -40,10 +40,7 @@ pub(crate) struct Icones {
 impl Icones {
     /// Sans l'hôte à côté du programme, les icônes dessinées par nous restent.
     pub(crate) fn new(envoi: Sender<Nouvelle>) -> Self {
-        let hote = std::env::current_exe()
-            .map(|p| p.with_file_name("outreverre-hote.exe"))
-            .ok()
-            .filter(|p| p.exists());
+        let hote = Some(hote::programme()).filter(|p| p.exists());
         Self {
             service: hote.map(|h| {
                 Images::new(h, PATIENCE, move |cle, image| {
@@ -69,11 +66,15 @@ impl Icones {
         chemin: impl FnOnce() -> PathBuf,
         cote: u16,
         vignette: bool,
+        appareil: bool,
     ) -> Recue {
         self.service.as_ref()?;
         let ext = e.extension().to_ascii_lowercase();
         let en_ligne = e.attributs & EN_LIGNE != 0;
-        let propre = matches!(ext.as_str(), "exe" | "lnk" | "ico" | "url" | "scr" | "cur");
+        // Lire une photo d'un téléphone pour sa vignette la transférerait en entier.
+        let vignette = vignette && !matches!(e.adresse, Some(Adresse::Shell(_)));
+        let propre =
+            appareil || matches!(ext.as_str(), "exe" | "lnk" | "ico" | "url" | "scr" | "cur");
         let chemin = chemin();
         let cle = if !en_ligne && (vignette || propre) {
             Cle::Fichier(chemin.clone(), e.modifie, cote)

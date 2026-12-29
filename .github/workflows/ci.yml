@@ -21,6 +21,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # Windows Server montre des icônes à la place des miniatures, que nos tests vérifient.
+      - run: reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' /v IconsOnly /t REG_DWORD /d 0 /f
       # Le journal complet demande un compte GitHub ; l'annotation, elle, est publique.
       - name: Tests
         shell: bash

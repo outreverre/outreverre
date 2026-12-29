@@ -6,6 +6,15 @@ const CACHE: u32 = 0x2;
 const SYSTEME: u32 = 0x4;
 const DOSSIER: u32 = 0x10;
 
+/// Où est un élément que le nom de son dossier ne suffit pas à retrouver.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Adresse {
+    /// Un chemin ordinaire.
+    Disque(Box<str>),
+    /// Un nom que seul le Shell comprend : appareil, serveur, contenu d'une archive.
+    Shell(Box<str>),
+}
+
 /// Un élément tel que lu sur le disque.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entree {
@@ -20,6 +29,8 @@ pub struct Entree {
     pub modifie: i64,
     /// Attributs Windows (`FILE_ATTRIBUTE_*`).
     pub attributs: u32,
+    /// Présente dans les lieux du Shell, absente dans un dossier ordinaire.
+    pub adresse: Option<Adresse>,
 }
 
 impl Entree {
@@ -144,6 +155,7 @@ pub(crate) mod tests {
             taille: 0,
             modifie: 0,
             attributs: 0,
+            adresse: None,
         }
     }
 
