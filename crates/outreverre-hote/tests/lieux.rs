@@ -270,8 +270,20 @@ fn document(b: &Bac, nom: &str, auteurs: &str, pages: u32) {
     std::fs::rename(zip, b.0.join(nom)).unwrap();
 }
 
+/// Office apporte à Windows de quoi lire ses documents. Sans lui, il n'y a rien à trier.
+fn windows_lit_les_documents() -> bool {
+    let cle =
+        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\PropertySystem\PropertyHandlers\.docx";
+    let r = Command::new("reg").args(["query", cle]).output();
+    r.is_ok_and(|r| r.status.success())
+}
+
 #[test]
 fn tri_des_documents() {
+    if !windows_lit_les_documents() {
+        eprintln!("Office absent : rien à vérifier");
+        return;
+    }
     let b = Bac::new("documents");
     let dossier = Bac::new("documents-tri");
     for (nom, auteurs, pages) in [
