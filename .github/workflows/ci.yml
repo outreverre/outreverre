@@ -21,7 +21,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      # Le journal complet demande un compte GitHub ; l'annotation, elle, est publique.
+      - name: Tests
+        shell: bash
+        env:
+          CARGO_TERM_COLOR: never
+        run: |
+          set -o pipefail
+          cargo test --workspace --no-fail-fast 2>&1 | tee essais.txt && exit 0
+          resume=$(grep -A4 -E 'panicked at|^error|\.\.\. FAILED' essais.txt | head -c 3000)
+          resume=${resume//%/%25}
+          echo "::error title=Tests::${resume//$'\n'/%0A}"
+          exit 1
       - name: Vérifier la cible ARM64
         run: cargo check --workspace --target aarch64-pc-windows-msvc
 
