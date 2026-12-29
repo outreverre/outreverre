@@ -33,12 +33,15 @@ use crate::lieux::prends;
 
 /// Le flou efface les détails : la moitié des pixels suffit.
 const REDUCTION: u32 = 2;
-/// Flou de la fenêtre, en pixels à 100 %.
-const FLOU: f32 = 7.0;
-const TEINTE_MIN: f32 = 0.2;
-/// Luminance la plus forte où le texte de la fenêtre garde un contraste de 4,5:1, compte tenu du
-/// voile de 34 % posé sous la liste.
-const LUMINANCE_MAX: f32 = 0.13;
+/// Flou de la fenêtre, en pixels à 100 % : écart type du flou de 7 px de la référence.
+const FLOU: f32 = 4.4;
+const TEINTE: f32 = 0.2;
+/// Finesse de la table qui ramène à l'écran.
+const RETOUR: usize = 4096;
+/// Luminances extrêmes où le texte garde un contraste de 4,5:1, clair sur sombre puis sombre sur
+/// clair, compte tenu du voile de 34 % posé sous la liste.
+const LUMINANCE_SOMBRE: f32 = 0.145;
+const LUMINANCE_CLAIRE: f32 = 0.25;
 
 pub(crate) fn prepare(entree: &mut impl Read, sortie: &mut impl Write) -> io::Result<()> {
     let d = DemandeFond::lit(entree)?;
@@ -70,6 +73,9 @@ fn fond(d: &DemandeFond) -> Result<Fond> {
         }
         (chemin, f.GetPosition()?, f.GetBackgroundColor()?.0)
     };
+    // Pour essayer un autre fond sans toucher au réglage de l'utilisateur.
+    #[cfg(debug_assertions)]
+    let chemin = std::env::var("OUTREVERRE_FOND").unwrap_or(chemin);
     let r = info.rcMonitor;
     let modifie = std::fs::metadata(&chemin).and_then(|m| m.modified()).ok();
     let signature = format!("{chemin}|{modifie:?}|{}|{couleur}|{r:?}|{ppp}", position.0);
@@ -87,16 +93,21 @@ fn fond(d: &DemandeFond) -> Result<Fond> {
     if !chemin.is_empty() {
         let _ = pose(&chemin, position, &mut p, l, h);
     }
-    let rayon = (FLOU * ppp as f32 / 96.0 / REDUCTION as f32).round() as usize;
+    let ecart = FLOU * ppp as f32 / 96.0 / REDUCTION as f32;
+    // Trois boîtes de rayon r ont un écart type de racine(r² + r).
+    let rayon = (((4.0 * ecart * ecart + 1.0).sqrt() - 1.0) / 2.0).round() as usize;
+    let mut flou = p.clone();
     for _ in 0..3 {
-        floute(&mut p, l, h, rayon);
+        floute(&mut flou, l, h, rayon);
     }
-    teinte(&mut p);
+    let clair = teinte(&mut p, &mut flou);
     Ok(Fond {
         signature,
         largeur: l as u32,
         hauteur: h as u32,
-        pixels: p.into_flattened(),
+        clair,
+        net: p.into_flattened(),
+        flou: flou.into_flattened(),
     })
 }
 
@@ -244,81 +255,204 @@ fn luminance([b, v, r]: [f32; 3]) -> f32 {
     0.0722 * lineaire(b) + 0.7152 * lineaire(v) + 0.2126 * lineaire(r)
 }
 
+/// Inverse de [`lineaire`], arrondi.
+fn ecran(l: f32) -> u8 {
+    let c = if l <= 0.003_130_8 {
+        l * 12.92
+    } else {
+        1.055 * l.powf(1.0 / 2.4) - 0.055
+    };
+    (c * 255.0).round() as u8
+}
+
 /// Bleu de l'ambiance « Nuit caraïbe », en BGR : la teinte d'un fond sans couleur.
 const NUIT: [f32; 3] = [82.0, 29.0, 15.0];
+/// Blanc rosé de l'ambiance « Aube », en BGR.
+const AUBE: [f32; 3] = [244.0, 240.0, 250.0];
 
-/// Relève la saturation d'un tiers, puis tire vers la couleur profonde de l'image, juste assez pour
-/// que le texte reste lisible sur le point le plus clair.
-fn teinte(p: &mut [[u8; 4]]) {
-    let mut somme = [0_u64; 3];
-    for [b, v, r, _] in p.iter() {
-        for (s, c) in somme.iter_mut().zip([b, v, r]) {
-            *s += u64::from(*c);
+/// Une ambiance : la couleur vers laquelle tirer, et la luminance que le texte exige.
+#[derive(Debug, Clone, Copy)]
+struct Ambiance {
+    clair: bool,
+    /// Couleur profonde, en lumière linéaire.
+    teinte: [f32; 3],
+}
+
+impl Ambiance {
+    fn new(clair: bool, moyenne: [f32; 3]) -> Self {
+        let teinte = if clair {
+            // Le blanc garde un peu de la couleur du fond.
+            let mut t = moyenne.map(|c| 255.0 - (255.0 - c) * 0.15);
+            for (t, a) in t.iter_mut().zip(AUBE) {
+                *t = (*t + a) / 2.0;
+            }
+            t
+        } else {
+            let [bas, haut] =
+                [f32::min, f32::max].map(|f| moyenne.into_iter().reduce(f).unwrap_or(0.0));
+            let gris = 1.0 - ((haut - bas) / 40.0).min(1.0);
+            let mut t = moyenne.map(|c| c * 0.2);
+            for (t, nuit) in t.iter_mut().zip(NUIT) {
+                *t += (nuit - *t) * gris;
+            }
+            t
+        };
+        Self {
+            clair,
+            teinte: teinte.map(lineaire),
         }
     }
-    let n = p.len().max(1) as f32;
-    let moyenne = somme.map(|s| s as f32 / n);
-    let [bas, haut] = [f32::min, f32::max].map(|f| moyenne.into_iter().reduce(f).unwrap_or(0.0));
-    let gris = 1.0 - ((haut - bas) / 40.0).min(1.0);
-    let mut profond = moyenne.map(|c| c * 0.2);
-    for (p, nuit) in profond.iter_mut().zip(NUIT) {
-        *p += (nuit - *p) * gris;
-    }
-    let change = |[b, v, r, _]: [u8; 4], a: f32| {
-        let c = [f32::from(b), f32::from(v), f32::from(r)];
-        let gris = 0.0722 * f32::from(b) + 0.7152 * f32::from(v) + 0.2126 * f32::from(r);
-        let mut i = c.map(|c| (gris + (c - gris) * 1.33).clamp(0.0, 255.0));
-        for (c, q) in i.iter_mut().zip(profond) {
-            *c += (q - *c) * a;
+
+    /// Part de teinte qu'exige ce point pour que le texte se lise. Les points déjà lisibles n'en
+    /// reçoivent presque pas, et l'ordre des clartés est gardé : le dessin du fond reste visible.
+    fn exige(&self, luminance: f32) -> f32 {
+        let l = luminance;
+        let voulue = if self.clair {
+            let (min, douceur) = (LUMINANCE_CLAIRE, 0.25);
+            if l >= min + douceur {
+                l
+            } else {
+                min + douceur * ((l - min - douceur) / douceur).exp()
+            }
+        } else {
+            let (max, douceur) = (LUMINANCE_SOMBRE, 0.07);
+            if l <= max - douceur {
+                l
+            } else {
+                max - douceur * ((max - douceur - l) / douceur).exp()
+            }
+        };
+        let t = eclat(self.teinte);
+        if (t - l).abs() < 1e-3 {
+            0.0
+        } else {
+            ((voulue - l) / (t - l)).clamp(0.0, 1.0)
         }
-        i
-    };
+    }
+}
+
+/// Luminance d'une couleur en lumière linéaire, BGR.
+fn eclat([b, v, r]: [f32; 3]) -> f32 {
+    0.0722 * b + 0.7152 * v + 0.2126 * r
+}
+
+/// Relève la saturation d'un tiers.
+fn sature([b, v, r, _]: [u8; 4]) -> [f32; 3] {
+    let c = [f32::from(b), f32::from(v), f32::from(r)];
+    let gris = eclat(c);
+    c.map(|c| (gris + (c - gris) * 1.33).clamp(0.0, 255.0))
+}
+
+/// Choisit l'ambiance qui teinte le moins, puis teinte les deux images. Rend « fond clair ».
+fn teinte(net: &mut [[u8; 4]], flou: &mut [[u8; 4]]) -> bool {
+    let mut somme = [0.0_f64; 3];
+    for c in flou.iter() {
+        for (s, c) in somme.iter_mut().zip(c) {
+            *s += f64::from(*c);
+        }
+    }
+    let n = flou.len().max(1) as f64;
+    let moyenne = somme.map(|s| (s / n) as f32);
+    let [sombre, clair] = [false, true].map(|c| Ambiance::new(c, moyenne));
     // Après le flou, un point sur sept représente ses voisins.
-    let clair = |a: f32| {
-        p.iter()
+    let cout = |a: Ambiance| {
+        flou.iter()
             .step_by(7)
-            .map(|c| luminance(change(*c, a)))
-            .fold(0.0, f32::max)
+            .map(|c| a.exige(luminance(sature(*c))))
+            .sum::<f32>()
     };
-    let mut a = TEINTE_MIN;
-    while a < 0.98 && clair(a) > LUMINANCE_MAX {
-        a += 0.03;
-    }
-    for c in p.iter_mut() {
-        let [b, v, r] = change(*c, a).map(|c| c.round() as u8);
-        *c = [b, v, r, 255];
-    }
+    let a = if cout(clair) < cout(sombre) {
+        clair
+    } else {
+        sombre
+    };
+    // Les puissances coûtent : deux tables suffisent, aller et retour.
+    let table: Vec<f32> = (0..=255_u8).map(|c| lineaire(f32::from(c))).collect();
+    let retour: Vec<u8> = (0..=RETOUR)
+        .map(|i| ecran(i as f32 / RETOUR as f32))
+        .collect();
+    let peint = |p: &mut [[u8; 4]], base: f32| {
+        for c in p {
+            let mut l = sature(*c).map(|c| table.get(c as usize).copied().unwrap_or(1.0));
+            let mut tire = |part: f32| {
+                for (l, t) in l.iter_mut().zip(a.teinte) {
+                    *l += (t - *l) * part;
+                }
+                eclat(l)
+            };
+            let eclat = tire(base);
+            tire(a.exige(eclat));
+            let [b, v, r] = l.map(|c| {
+                let i = (c * RETOUR as f32) as usize;
+                retour.get(i).copied().unwrap_or(255)
+            });
+            *c = [b, v, r, 255];
+        }
+    };
+    let coeurs = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    std::thread::scope(|s| {
+        for (p, base) in [(net, 0.0), (flou, TEINTE)] {
+            let lot = p.len().div_ceil(coeurs).max(1);
+            for lot in p.chunks_mut(lot) {
+                let peint = &peint;
+                s.spawn(move || peint(lot, base));
+            }
+        }
+    });
+    a.clair
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn contraste(texte: [f32; 3], fond: [f32; 3]) -> f32 {
-        (luminance(texte) + 0.05) / (luminance(fond) + 0.05)
+    fn contraste(a: [f32; 3], b: [f32; 3]) -> f32 {
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
 
-    /// Texte clair sur le verre nu, texte doux sur le verre voilé de 34 %.
+    /// Couleurs de la fenêtre, en BGR : texte sur le verre nu, texte doux sous le voile de 34 %.
     #[test]
     fn lisible_sur_les_pires_fonds() {
-        let clair = [251.0, 245.0, 242.0];
-        let doux = [208.0, 180.0, 169.0];
-        let damier = (0..10_000).map(|i| if i / 50 % 2 == 0 { [255; 4] } else { [0; 4] });
-        let fonds: [Vec<[u8; 4]>; 5] = [
-            vec![[255; 4]; 10_000],
-            vec![[0; 4]; 10_000],
-            vec![[0, 255, 255, 255]; 10_000],
-            vec![[255, 0, 0, 255]; 10_000],
-            damier.collect(),
+        let damier = |a: [u8; 4], b: [u8; 4]| {
+            let v = (0..10_000).map(move |i| if i / 50 % 2 == 0 { a } else { b });
+            v.collect::<Vec<_>>()
+        };
+        let uni = |c: [u8; 4]| damier(c, c);
+        let (blanc, noir) = ([255; 4], [0, 0, 0, 255]);
+        let cas = [
+            (uni(blanc), true),
+            (uni(noir), false),
+            (uni([0, 255, 255, 255]), true),
+            (uni([255, 0, 0, 255]), false),
+            (damier(blanc, noir), true),
+            (damier([245, 240, 240, 255], [120, 60, 0, 255]), true),
+            (damier([60, 20, 10, 255], blanc), true),
         ];
-        for mut p in fonds {
-            teinte(&mut p);
-            for [b, v, r, _] in p {
+        for (p, attendu) in cas {
+            let (mut net, mut flou) = (p.clone(), p);
+            let clair = teinte(&mut net, &mut flou);
+            assert!(clair || !attendu, "un fond clair veut l'ambiance claire");
+            let (texte, doux, voile) = if clair {
+                ([32.0, 20.0, 27.0], [78.0, 58.0, 66.0], 255.0)
+            } else {
+                ([251.0, 245.0, 242.0], [208.0, 180.0, 169.0], 0.0)
+            };
+            for [b, v, r, _] in net.into_iter().chain(flou) {
                 let f = [b, v, r].map(f32::from);
-                assert!(contraste(clair, f) >= 4.5, "{f:?}");
-                assert!(contraste(doux, f.map(|c| c * 0.66)) >= 4.5, "{f:?}");
+                assert!(contraste(texte, f) >= 4.5, "{clair} {f:?}");
+                let f = f.map(|c| c + (voile - c) * 0.34);
+                assert!(contraste(doux, f) >= 4.5, "voilé, {clair} {f:?}");
             }
         }
+    }
+
+    /// Un fond déjà lisible n'est presque pas teinté : le verre reste transparent.
+    #[test]
+    fn un_fond_clair_reste_clair() {
+        let mut p = vec![[240, 236, 236, 255]; 1000];
+        assert!(teinte(&mut p.clone(), &mut p));
+        assert!(p.iter().flatten().all(|c| *c > 230), "{:?}", p[0]);
     }
 
     #[test]

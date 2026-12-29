@@ -219,9 +219,7 @@ impl Fenetre {
             }
             Nouvelle::Acces(p) => self.acces = p,
             Nouvelle::Verre(r) => {
-                if let Some(i) = self.verre.recoit(r) {
-                    cx.drop_image(i, None);
-                }
+                self.verre.recoit(r, cx);
             }
             Nouvelle::Disques(d) => {
                 self.poste.disques = d;
@@ -934,7 +932,7 @@ impl Fenetre {
                     .gap_3()
                     .rounded(px(10.0))
                     .when(actuel, |d| {
-                        d.bg(gpui::rgba(0xff_ff_ff_1f))
+                        d.bg(theme::courant())
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                     })
                     .when(!actuel, |d| d.hover(|s| s.bg(theme::survol())))
@@ -1051,11 +1049,7 @@ impl Fenetre {
             .aria_selected(choisi)
             .rounded(px(8.0))
             .border_1()
-            .border_color(if actif {
-                gpui::rgba(0x7a_a5_ff_80)
-            } else {
-                gpui::rgba(0)
-            })
+            .border_color(if actif { theme::actif() } else { gpui::rgba(0) })
             .when(choisi, |d| d.bg(theme::choisi()))
             .when(!choisi, |d| d.hover(|s| s.bg(theme::survol())))
             .when(e.est_cache(), |d| d.opacity(0.6))
@@ -1246,7 +1240,7 @@ impl Fenetre {
                 .items_center()
                 .gap_2()
                 .rounded(px(8.0))
-                .when(devant, |d| d.bg(gpui::rgba(0xff_ff_ff_1f)))
+                .when(devant, |d| d.bg(theme::courant()))
                 .when(!devant, |d| {
                     d.text_color(theme::doux()).hover(|s| s.bg(theme::survol()))
                 })
@@ -1324,7 +1318,7 @@ impl Fenetre {
                 .items_center()
                 .justify_center()
                 .rounded(px(8.0))
-                .when(a == ici, |d| d.bg(gpui::rgba(0xff_ff_ff_1f)))
+                .when(a == ici, |d| d.bg(theme::courant()))
                 .when(a != ici, |d| d.hover(|s| s.bg(theme::survol())))
                 .child(theme::glyphe(g).text_size(px(14.0)))
                 .on_click(cx.listener(move |f, _, window, cx| {
@@ -1412,11 +1406,7 @@ impl Fenetre {
                         .w(px(5.0))
                         .h(haut)
                         .rounded(px(2.5))
-                        .bg(gpui::rgba(if self.tire.is_some() {
-                            0xff_ff_ff_80
-                        } else {
-                            0xff_ff_ff_3a
-                        })),
+                        .bg(theme::curseur(self.tire.is_some())),
                 ),
         )
     }
@@ -1497,6 +1487,7 @@ impl Fenetre {
 impl Render for Fenetre {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         self.mesure(window);
+        theme::ambiance(self.verre.clair());
         self.icones.commence();
         self.proprietes.commence();
         let nom = self.o.lieux.actuel().nom();
@@ -1507,7 +1498,7 @@ impl Render for Fenetre {
                 .px_3()
                 .py(px(4.0))
                 .rounded(px(8.0))
-                .bg(gpui::rgba(0xff_ff_ff_14))
+                .bg(theme::survol())
                 .child(if self.mode == Mode::Filtre {
                     self.saisie.clone().into_any_element()
                 } else {
@@ -1559,7 +1550,7 @@ impl Render for Fenetre {
                     }
                 }),
             )
-            .children(self.verre.dessin(window))
+            .children(self.verre.dessin(window, cx))
             .child(self.entete(window, cx))
             .child(
                 div()

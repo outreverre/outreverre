@@ -22,13 +22,13 @@ Ces lieux ne sont pas des dossiers du disque. Seul le Shell de Windows sait les 
 
 - Archive créée puis parcourue, sous-dossier et accents compris. Son adresse tapée à la main retrouve le chemin complet.
 - Lieu qui plante : message d'erreur. Lieu figé : quitté en moins de 2 secondes. Pannes provoquées par nous.
+- Un document d'archive s'ouvre dans la bonne application, vérifié par l'utilisateur.
 - Bibliothèques, distributions Linux de WSL et serveur introuvable (réponse en moins de 3 secondes).
 - Le voisinage réseau et Ce PC montrent le même nombre d'éléments que Windows sur le poste d'essai. Le réseau y est vide : la découverte est arrêtée.
 
 ## Ce qui manque
 
 - Un téléphone apparaît dans Ce PC, vu par l'utilisateur. **Son contenu n'a pas été parcouru**, et aucun vrai partage réseau n'a été essayé.
-- L'ouverture d'un fichier d'archive n'est pas démontrée. Windows accepte la demande, mais l'environnement d'essai ne trouvait aucune application associée, même pour un fichier texte ordinaire.
 - Un programme lancé depuis une archive attend une confirmation de Windows, qui peut s'afficher derrière la fenêtre.
 - Ces lieux ne se mettent pas à jour seuls : `F5` les relit.
 - Rien n'explique à l'utilisateur pourquoi le réseau est vide quand la découverte est arrêtée.

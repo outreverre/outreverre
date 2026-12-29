@@ -299,12 +299,17 @@ pub struct DemandeFond {
 }
 
 /// Fond préparé, BGRA opaque, à une fraction de la taille de l'écran. Sans pixels : rien n'a changé.
+///
+/// `net` sert au bord du verre, `flou` à son centre.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Fond {
     pub signature: String,
     pub largeur: u32,
     pub hauteur: u32,
-    pub pixels: Vec<u8>,
+    /// Fond clair : le texte doit être sombre.
+    pub clair: bool,
+    pub net: Vec<u8>,
+    pub flou: Vec<u8>,
 }
 
 impl DemandeFond {
@@ -335,7 +340,9 @@ impl Fond {
         ecrit_texte(w, &self.signature)?;
         w.write_all(&self.largeur.to_le_bytes())?;
         w.write_all(&self.hauteur.to_le_bytes())?;
-        w.write_all(&self.pixels)?;
+        w.write_all(&[u8::from(self.clair)])?;
+        w.write_all(&self.net)?;
+        w.write_all(&self.flou)?;
         w.flush()
     }
 
@@ -348,13 +355,18 @@ impl Fond {
         if largeur > FOND_MAX || hauteur > FOND_MAX {
             return Err(faux("fond trop grand"));
         }
-        let mut pixels = vec![0; largeur as usize * hauteur as usize * 4];
-        r.read_exact(&mut pixels)?;
+        let clair = lis::<1>(r)? != [0];
+        let taille = largeur as usize * hauteur as usize * 4;
+        let (mut net, mut flou) = (vec![0; taille], vec![0; taille]);
+        r.read_exact(&mut net)?;
+        r.read_exact(&mut flou)?;
         Ok(Self {
             signature,
             largeur,
             hauteur,
-            pixels,
+            clair,
+            net,
+            flou,
         })
     }
 }
@@ -375,7 +387,9 @@ mod tests {
             signature: "s".into(),
             largeur: 1,
             hauteur: 2,
-            pixels: (0..8).collect(),
+            clair: true,
+            net: (0..8).collect(),
+            flou: (8..16).collect(),
         };
         let mut t = Vec::new();
         d.ecrit(&mut t).unwrap();

@@ -1,5 +1,7 @@
 //! Couleurs de l'ambiance « Nuit caraïbe » et petites formes communes.
 
+use std::cell::Cell;
+
 use gpui::{
     Background, Div, FontWeight, Rgba, div, linear_color_stop, linear_gradient, prelude::*, px,
     rgb, rgba,
@@ -17,37 +19,72 @@ pub(crate) fn fond() -> Background {
     )
 }
 
+thread_local! {
+    static AUBE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Choisit l'ambiance du dessin qui commence : « Aube », texte sombre sur fond clair, ou « Nuit
+/// caraïbe ». Les fenêtres se dessinent l'une après l'autre, sur un seul fil.
+pub(crate) fn ambiance(claire: bool) {
+    AUBE.set(claire);
+}
+
+fn selon(nuit: u32, aube: u32) -> Rgba {
+    rgba(if AUBE.get() { aube } else { nuit })
+}
+
 /// Voile sous la liste. Celui du verre suit la direction artistique : 34 %.
 pub(crate) fn contenu(verre: bool) -> Rgba {
     if verre {
-        rgba(0x00_00_00_57)
+        selon(0x00_00_00_57, 0xff_ff_ff_57)
     } else {
         rgba(0x04_06_12_8c)
     }
 }
 
+/// Texte principal.
 pub(crate) fn clair() -> Rgba {
-    rgb(0xf2_f5_fb)
+    selon(0xf2_f5_fb_ff, 0x1b_14_20_ff)
 }
 
+/// Texte secondaire.
 pub(crate) fn doux() -> Rgba {
-    rgb(0xa9_b4_d0)
+    selon(0xa9_b4_d0_ff, 0x42_3a_4e_ff)
 }
 
 pub(crate) fn lumiere() -> Rgba {
-    rgb(0x7a_a5_ff)
+    selon(0x7a_a5_ff_ff, 0x2f_5f_d0_ff)
+}
+
+/// Bordure de l'élément actif.
+pub(crate) fn actif() -> Rgba {
+    selon(0x7a_a5_ff_80, 0x2f_5f_d0_99)
 }
 
 pub(crate) fn alerte() -> Rgba {
-    rgb(0xff_9b_80)
+    selon(0xff_9b_80_ff, 0x8f_1d_10_ff)
 }
 
 pub(crate) fn survol() -> Rgba {
-    rgba(0xff_ff_ff_12)
+    selon(0xff_ff_ff_12, 0xff_ff_ff_59)
+}
+
+/// Bouton, onglet ou lieu en cours.
+pub(crate) fn courant() -> Rgba {
+    selon(0xff_ff_ff_1f, 0xff_ff_ff_8c)
 }
 
 pub(crate) fn choisi() -> Rgba {
-    rgba(0x5b_8c_ff_40)
+    selon(0x5b_8c_ff_40, 0x5b_8c_ff_4d)
+}
+
+/// Curseur de défilement, au repos ou tiré.
+pub(crate) fn curseur(tire: bool) -> Rgba {
+    if tire {
+        selon(0xff_ff_ff_80, 0x1b_14_20_99)
+    } else {
+        selon(0xff_ff_ff_40, 0x1b_14_20_59)
+    }
 }
 
 pub(crate) fn glyphe(code: &'static str) -> Div {

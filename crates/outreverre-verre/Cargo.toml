@@ -1,6 +1,6 @@
 [package]
 name = "outreverre-verre"
-description = "Matériau : passe HLSL, formes, replis."
+description = "Matériau : bord réfractant d'une vitre."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

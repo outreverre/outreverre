@@ -3518,6 +3518,7 @@ dependencies = [
  "outreverre-core",
  "outreverre-ipc",
  "outreverre-shell",
+ "outreverre-verre",
  "png",
  "raw-window-handle",
  "unicode-segmentation",

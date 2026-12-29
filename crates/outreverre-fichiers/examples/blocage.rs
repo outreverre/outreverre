@@ -32,7 +32,8 @@ fn main() {
             },
             UI::WindowsAndMessaging::{
                 EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible,
-                PostMessageW, SMTO_NORMAL, SendMessageTimeoutW, WM_KEYDOWN, WM_KEYUP, WM_NULL,
+                PostMessageW, SMTO_NORMAL, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+                SendMessageTimeoutW, SetWindowPos, WM_KEYDOWN, WM_KEYUP, WM_NULL,
             },
         },
         core::BOOL,
@@ -204,6 +205,27 @@ fn main() {
             delais.lock().unwrap().clear();
         }
     }
+    // Le verre se recale à chaque pas.
+    delais.lock().unwrap().clear();
+    let mut r = RECT::default();
+    for i in 0..120 {
+        // SAFETY: fenêtre de l'enfant que nous avons lancé, déplacée sans l'activer.
+        unsafe {
+            GetWindowRect(h, &mut r).unwrap();
+            let pas = if i % 60 < 30 { 4 } else { -4 };
+            let _ = SetWindowPos(
+                h,
+                None,
+                r.left + pas,
+                r.top + pas / 2,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+        sleep(Duration::from_millis(16));
+    }
+    bilan("déplacer, 120 pas");
     image("3-fin.png");
     fini.store(true, Relaxed);
     sonde.join().unwrap();
