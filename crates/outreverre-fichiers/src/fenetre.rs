@@ -1609,11 +1609,24 @@ impl Fenetre {
             if v.adresse == lieux::RESEAU || v.adresse.starts_with(r"\\"))
     }
 
+    /// Un téléphone, ou son stockage. Verrouillé, il se montre vide ou refuse de répondre.
+    fn appareil(&self) -> bool {
+        let prefixe = format!("{}\\", lieux::CE_PC);
+        match self.o.lieux.actuel() {
+            Lieu::Virtuel(v) if v.adresse.starts_with(&prefixe) => {
+                v.parent == Lieu::CePc || v.parent.parent() == Some(Lieu::CePc)
+            }
+            _ => false,
+        }
+    }
+
     fn vide(&self, cx: &mut Context<'_, Self>) -> Option<Div> {
         let machines =
             matches!(self.o.lieux.actuel(), Lieu::Virtuel(v) if v.adresse == lieux::RESEAU);
+        let appareil = self.appareil();
         let mut aide = false;
         let texte = match &self.o.vue.etat {
+            Etat::Erreur(m) if appareil => format!("Windows n'arrive pas à lire l'appareil : {m}"),
             Etat::Erreur(m) => m.clone(),
             Etat::EnCours if machines && self.o.vue.liste.is_empty() => {
                 "Recherche des machines du réseau…".into()
@@ -1628,6 +1641,7 @@ impl Fenetre {
                 aide = true;
                 "Aucune machine visible sur le réseau".into()
             }
+            _ if appareil => "Rien n'est visible sur cet appareil".into(),
             _ => "Ce dossier est vide".into(),
         };
         let reglages = || {
@@ -1660,6 +1674,12 @@ impl Fenetre {
                 .justify_center()
                 .text_color(theme::doux())
                 .child(texte)
+                .when(appareil, |d| {
+                    d.child(div().max_w(px(460.0)).child(
+                        "Déverrouillez-le, touchez « Se fier » ou « Autoriser » s'il le demande, \
+                         puis appuyez sur F5.",
+                    ))
+                })
                 .when(aide, |d| {
                     d.child(div().max_w(px(460.0)).text_center().child(
                         "La découverte du réseau est peut-être coupée sur ce PC. Pour aller \

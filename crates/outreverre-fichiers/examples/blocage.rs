@@ -17,7 +17,7 @@ fn main() {
             atomic::{AtomicBool, Ordering::Relaxed},
         },
         thread::sleep,
-        time::{Duration, Instant},
+        time::{Duration, Instant, SystemTime, UNIX_EPOCH},
     };
     use windows::{
         Win32::{
@@ -137,6 +137,8 @@ fn main() {
 
     let fini = Arc::new(AtomicBool::new(false));
     let delais = Arc::new(Mutex::new(Vec::<f64>::new()));
+    // OUTREVERRE_TRACE dit quand chaque blocage finit.
+    let trace = std::env::var_os("OUTREVERRE_TRACE").is_some();
     let sonde = {
         let (fini, delais, h) = (fini.clone(), delais.clone(), h.0 as isize);
         std::thread::spawn(move || {
@@ -154,7 +156,12 @@ fn main() {
                         None,
                     );
                 }
-                delais.lock().unwrap().push(t.elapsed().as_secs_f64() * 1e3);
+                let ms = t.elapsed().as_secs_f64() * 1e3;
+                delais.lock().unwrap().push(ms);
+                if ms > 6.0 && trace {
+                    let fin = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+                    eprintln!("{:>9.1} bloquée {ms:.1} ms", fin.as_secs_f64() * 1e3 % 1e6);
+                }
                 sleep(Duration::from_micros(500));
             }
         })
@@ -182,6 +189,13 @@ fn main() {
 
     sleep(Duration::from_millis(1500));
     bilan("ouverture et lecture");
+    if std::env::var_os("OUTREVERRE_OUVERTURE_SEULE").is_some() {
+        fini.store(true, Relaxed);
+        sonde.join().unwrap();
+        enfant.kill().unwrap();
+        enfant.wait().unwrap();
+        return;
+    }
     image("1-ouvert.png");
     delais.lock().unwrap().clear();
     let suite: [(&str, usize, u32, u64); 7] = [

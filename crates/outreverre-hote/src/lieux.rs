@@ -1,6 +1,7 @@
 //! Lieux que seul le Shell sait lire : réseau, téléphones, bibliothèques, archives.
 
 use std::{
+    collections::HashSet,
     io::{self, Read, Write},
     time::{Duration, Instant},
 };
@@ -85,11 +86,17 @@ pub(crate) fn resout(entree: &mut impl Read, sortie: &mut impl Write) -> io::Res
             let mut v = Vec::new();
             let mut ici = Some(i);
             while let Some(i) = ici.filter(|_| v.len() < PROFONDEUR) {
-                v.push(element(&i));
                 // SAFETY: appel COM sur un élément vivant.
                 ici = unsafe { i.GetParent() }.ok();
+                v.push(i);
             }
-            v.reverse();
+            let mut dessus: Option<String> = None;
+            let v = v.iter().rev().map(|i| {
+                let e = element(i, dessus.as_deref());
+                dessus = Some(e.adresse.clone());
+                e
+            });
+            let v = v.collect();
             Lecture::Lot(v).ecrit(sortie)?;
         }
     }
@@ -158,9 +165,42 @@ fn verbe(i: &IShellItem, nom: PCWSTR) -> Result<()> {
     }
 }
 
+const CE_PC: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
+
+/// Dans un appareil : téléphone, appareil photo.
+fn dans_un_appareil(adresse: &str) -> bool {
+    adresse
+        .split_at_checked(CE_PC.len())
+        .is_some_and(|(pc, suite)| pc.eq_ignore_ascii_case(CE_PC) && suite.starts_with('\\'))
+}
+
+/// L'élément désigné par une adresse.
+///
+/// Un appareil peut nommer ses éléments d'une façon qu'il ne sait pas relire : un iPhone le fait
+/// pour tout son contenu. On cherche alors dans le parent, par nom ou par adresse.
 pub(crate) fn trouve(adresse: &str) -> Result<IShellItem> {
     // SAFETY: chaîne terminée par zéro, COM ouvert par `main`.
-    unsafe { SHCreateItemFromParsingName(&HSTRING::from(adresse), None) }
+    let direct = unsafe { SHCreateItemFromParsingName(&HSTRING::from(adresse), None) };
+    let Err(erreur) = direct else { return direct };
+    let Some((parent, dernier)) = adresse
+        .rsplit_once('\\')
+        .filter(|(p, _)| dans_un_appareil(p))
+    else {
+        return Err(erreur);
+    };
+    let mut trouve_ = None;
+    let _ = parcourt_dans(&trouve(parent)?, |i| {
+        // SAFETY: appel COM sur un élément vivant.
+        let exacte = unsafe { i.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING) }.map(prends);
+        if exacte.is_ok_and(|a| a.rsplit('\\').next() == Some(dernier))
+            || element(&i, None).nom == dernier
+        {
+            trouve_ = Some(i);
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        Ok(())
+    })?;
+    trouve_.ok_or(erreur)
 }
 
 fn enumere(
@@ -170,9 +210,15 @@ fn enumere(
 ) -> Result<io::Result<()>> {
     let mut lot = Vec::new();
     let mut depart = Instant::now();
+    let mut noms = HashSet::new();
     let r = parcourt(adresse, |i| {
         if garde(&i) {
-            lot.push(element(&i));
+            let mut e = element(&i, Some(adresse));
+            if dans_un_appareil(adresse) && !noms.insert(e.nom.clone()) {
+                // Deux éléments du même nom : l'adresse de l'appareil les distingue.
+                e = element(&i, None);
+            }
+            lot.push(e);
         }
         if lot.len() >= LOT || depart.elapsed() > CADENCE {
             Lecture::Lot(std::mem::take(&mut lot)).ecrit(sortie)?;
@@ -184,12 +230,16 @@ fn enumere(
 }
 
 /// Appelle `f` sur chaque élément d'un lieu, jusqu'à la première erreur de `f`.
-fn parcourt(
-    adresse: &str,
+fn parcourt(adresse: &str, f: impl FnMut(IShellItem) -> io::Result<()>) -> Result<io::Result<()>> {
+    parcourt_dans(&trouve(adresse)?, f)
+}
+
+fn parcourt_dans(
+    lieu: &IShellItem,
     mut f: impl FnMut(IShellItem) -> io::Result<()>,
 ) -> Result<io::Result<()>> {
     // SAFETY: appels COM sur des objets vivants.
-    let suite: IEnumShellItems = unsafe { trouve(adresse)?.BindToHandler(None, &BHID_EnumItems)? };
+    let suite: IEnumShellItems = unsafe { lieu.BindToHandler(None, &BHID_EnumItems)? };
     loop {
         let mut un = [None];
         // SAFETY: une place, et le nombre rendu n'est pas demandé.
@@ -205,7 +255,8 @@ fn parcourt(
     }
 }
 
-fn element(i: &IShellItem) -> Element {
+/// `parent` est l'adresse de son lieu, si elle est connue.
+fn element(i: &IShellItem, parent: Option<&str>) -> Element {
     // SAFETY: appels COM sur un élément vivant, chaînes libérées par `prends`.
     unsafe {
         let a = i
@@ -226,12 +277,18 @@ fn element(i: &IShellItem) -> Element {
             .and_then(|i| i.GetString(&PKEY_FileName).ok())
             .map(prends)
             .filter(|n| !n.is_empty());
+        let nom_montre = complet
+            .or_else(|| nom(SIGDN_NORMALDISPLAY))
+            .unwrap_or_default();
+        // Celle que donne l'appareil ne se relit pas toujours : voir `trouve`.
+        let par_les_noms = parent
+            .filter(|p| dans_un_appareil(p) && !nom_montre.is_empty() && !nom_montre.contains('\\'))
+            .map(|p| format!("{p}\\{nom_montre}"));
         Element {
-            nom: complet
-                .or_else(|| nom(SIGDN_NORMALDISPLAY))
-                .unwrap_or_default(),
+            nom: nom_montre,
             sur_disque: chemin.is_some(),
             adresse: chemin
+                .or(par_les_noms)
                 .or_else(|| nom(SIGDN_DESKTOPABSOLUTEPARSING))
                 .unwrap_or_default(),
             taille: i2
