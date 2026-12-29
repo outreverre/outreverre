@@ -14,13 +14,16 @@ use crate::onglet::{Affichage, Souvenir};
 /// Au-delà, le fichier est sans doute abîmé.
 const PLUS: usize = 200;
 
-const PROPRIETES: [(char, Propriete); 6] = [
+const PROPRIETES: [(char, Propriete); 9] = [
     ('p', Propriete::PriseLe),
     ('d', Propriete::Dimensions),
     ('a', Propriete::Artiste),
     ('b', Propriete::Album),
     ('u', Propriete::Duree),
     ('h', Propriete::Hauteur),
+    ('i', Propriete::Titre),
+    ('e', Propriete::Auteur),
+    ('g', Propriete::Pages),
 ];
 
 /// `%LOCALAPPDATA%\Outreverre\onglets.txt`

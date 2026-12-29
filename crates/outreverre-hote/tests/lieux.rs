@@ -213,6 +213,91 @@ fn tri_par_duree() {
     attend(&|v, n| v.a_lire == 0 && n == ["a.wav", "b.wav", "c.wav", "0.txt"]);
 }
 
+/// Un document Word, réduit à ce qui porte ses propriétés.
+fn document(b: &Bac, nom: &str, auteurs: &str, pages: u32) {
+    let src = b.0.join("src");
+    let ecrit = |chemin: &str, texte: &str| {
+        let p = src.join(chemin);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        let entete = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
+        std::fs::write(p, format!("{entete}{texte}")).unwrap();
+    };
+    let paquet = "http://schemas.openxmlformats.org/package/2006";
+    let bureau = "http://schemas.openxmlformats.org/officeDocument/2006";
+    let mot = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
+    ecrit(
+        "[Content_Types].xml",
+        &format!(
+            r#"<Types xmlns="{paquet}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="{mot}"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>"#
+        ),
+    );
+    ecrit(
+        "_rels/.rels",
+        &format!(
+            r#"<Relationships xmlns="{paquet}/relationships"><Relationship Id="r1" Type="{bureau}/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="r2" Type="{paquet}/relationships/metadata/core-properties" Target="docProps/core.xml"/><Relationship Id="r3" Type="{bureau}/relationships/extended-properties" Target="docProps/app.xml"/></Relationships>"#
+        ),
+    );
+    ecrit(
+        "docProps/core.xml",
+        &format!(
+            r#"<cp:coreProperties xmlns:cp="{paquet}/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Titre de {nom}</dc:title><dc:creator>{auteurs}</dc:creator></cp:coreProperties>"#
+        ),
+    );
+    ecrit(
+        "docProps/app.xml",
+        &format!(
+            r#"<Properties xmlns="{bureau}/extended-properties"><Pages>{pages}</Pages></Properties>"#
+        ),
+    );
+    ecrit(
+        "word/document.xml",
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body/></w:document>"#,
+    );
+    let zip = b.0.join("document.zip");
+    let tar = format!(
+        "{}\\System32\\tar.exe",
+        std::env::var("SystemRoot").unwrap()
+    );
+    let fait = Command::new(tar)
+        .args(["-a", "-c", "-f"])
+        .arg(&zip)
+        .arg("-C")
+        .arg(&src)
+        .arg("*")
+        .status()
+        .unwrap();
+    assert!(fait.success());
+    std::fs::rename(zip, b.0.join(nom)).unwrap();
+}
+
+#[test]
+fn tri_des_documents() {
+    let b = Bac::new("documents");
+    let dossier = Bac::new("documents-tri");
+    for (nom, auteurs, pages) in [
+        ("a.docx", "Zoé", 12),
+        ("b.docx", "Ali; Zoé", 3),
+        ("c.docx", "Bea", 100),
+    ] {
+        document(&b, nom, auteurs, pages);
+        std::fs::rename(b.0.join(nom), dossier.0.join(nom)).unwrap();
+    }
+    let source = Source::Disque {
+        chemin: dossier.0.clone(),
+        hote: hote().into(),
+    };
+    let tri = |p| Tri {
+        cle: Cle::Propriete(p),
+        sens: Sens::Croissant,
+    };
+    let (d, attend) = suit(source, tri(Propriete::Pages));
+    attend(&|v, n| v.a_lire == 0 && n == ["b.docx", "a.docx", "c.docx"]);
+    d.trie(tri(Propriete::Auteur));
+    attend(&|v, n| v.a_lire == 0 && n == ["b.docx", "c.docx", "a.docx"]);
+    d.trie(tri(Propriete::Titre));
+    attend(&|v, n| v.a_lire == 0 && n == ["a.docx", "b.docx", "c.docx"]);
+}
+
 #[test]
 fn un_lieu_du_shell_se_suit() {
     let b = Bac::new("suivi");

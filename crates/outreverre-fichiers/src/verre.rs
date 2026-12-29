@@ -4,7 +4,10 @@
 //! Dès que la vitre d'`outreverre-vitre` est prête, elle prend la place de cette image et montre en
 //! direct les fenêtres de derrière. L'image reste là pour les cas où la vitre ne peut pas.
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use async_channel::Sender;
 use gpui::{
@@ -26,6 +29,9 @@ use crate::{
 
 /// Flou sous la liste, en pixels à 100 % : le moins qui empêche de lire deux textes à la fois.
 const FLOU: f32 = 2.5;
+/// Temps laissé à la vitre pour arriver avant de dessiner le fond d'écran à sa place. Elle met de
+/// 150 à 250 ms.
+const ATTENTE: Duration = Duration::from_millis(800);
 /// Après tant d'échecs, la fenêtre garde le fond d'écran.
 const ESSAIS: u8 = 3;
 /// La vue choisie, à côté des onglets retenus.
@@ -120,6 +126,8 @@ pub(crate) struct Verre {
     /// La vitre est à l'écran, sur un fond clair ou sombre.
     direct: Option<bool>,
     transparente: bool,
+    /// Heure où la vitre a été demandée, tant qu'elle n'a pas répondu.
+    demandee: Option<Instant>,
     /// Vue que la vitre applique.
     posee: Vue,
     pub(crate) permise: bool,
@@ -200,6 +208,7 @@ impl Verre {
         let voulue = self.permise && self.vue != Vue::Fond && !self.perdue && self.echecs < ESSAIS;
         if !voulue {
             self.direct = None;
+            self.demandee = None;
         } else if self.vive.is_none() {
             self.vive = fenetre(window).and_then(|h| {
                 self.tour += 1;
@@ -208,6 +217,12 @@ impl Verre {
                     let _ = envoi.try_send(Nouvelle::Vitre(tour, a));
                 };
                 Vive::new(h, self.vue.reglage(), avis).ok()
+            });
+            self.demandee = self.vive.is_some().then(Instant::now);
+            // Si elle ne répond pas, il faudra redessiner sans elle.
+            ailleurs(envoi, || {
+                std::thread::sleep(ATTENTE);
+                Some(Nouvelle::Redessine)
             });
         } else if let Some(v) = &self.vive
             && self.posee != self.vue
@@ -234,9 +249,13 @@ impl Verre {
             return;
         }
         match a {
-            Avis::Prete { clair } => self.direct = Some(clair),
+            Avis::Prete { clair } => {
+                self.direct = Some(clair);
+                self.demandee = None;
+            }
             Avis::Ambiance { clair } => self.direct = self.direct.map(|_| clair),
             Avis::Perdue => {
+                self.demandee = None;
                 self.perdue = true;
                 self.echecs += 1;
             }
@@ -295,7 +314,13 @@ impl Verre {
     }
 
     pub(crate) fn present(&self) -> bool {
-        self.direct.is_some() || self.matiere.is_some()
+        self.direct.is_some() || self.matiere.is_some() && !self.vitre_attendue()
+    }
+
+    /// La vitre va arriver. Dessiner le fond d'écran pour si peu de temps bloquerait la fenêtre une
+    /// vingtaine de millisecondes : son bord se calcule, et toute l'image part au GPU.
+    fn vitre_attendue(&self) -> bool {
+        self.demandee.is_some_and(|t| t.elapsed() < ATTENTE)
     }
 
     /// Le fond est clair : le texte doit être sombre.
@@ -331,7 +356,7 @@ impl Verre {
 
     /// La part du fond d'écran qui se trouve derrière la fenêtre, déviée au bord.
     pub(crate) fn dessin(&mut self, window: &Window, cx: &mut App) -> Option<Div> {
-        if self.en_direct() {
+        if self.en_direct() || self.vitre_attendue() {
             return None;
         }
         let flou = self.matiere.as_ref()?.flou.clone();
@@ -393,6 +418,17 @@ mod tests {
     fn seule_la_vue_adoucie_floute() {
         assert!(Vue::Adoucie.reglage().flou > 0.0);
         assert!(Vue::Nette.reglage().flou <= 0.0);
+    }
+
+    #[test]
+    fn le_fond_n_attend_la_vitre_qu_un_moment() {
+        let mut v = Verre {
+            demandee: Some(Instant::now()),
+            ..Verre::default()
+        };
+        assert!(v.vitre_attendue());
+        v.demandee = Instant::now().checked_sub(ATTENTE);
+        assert!(!v.vitre_attendue());
     }
 
     #[test]

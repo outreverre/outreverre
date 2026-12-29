@@ -30,7 +30,7 @@ Outreverre veut remplacer `explorer.exe` en entier : barre des tâches, menu Dé
 ## Où en est-on
 
 - [x] Phase 0 : lever les risques techniques, en machine virtuelle
-- [ ] Phase 1 : parcourir les fichiers (en cours)
+- [x] Phase 1 : parcourir les fichiers
 - [ ] Phase 2 : copier, déplacer, supprimer sans perte
 - [ ] Phase 3 : barre et menu Démarrer en mode Compagnon
 - [ ] Phase 4 : fidélité à l'Explorateur

@@ -166,6 +166,24 @@ fn main() {
             }
         })
     };
+    // Un fil qui ne fait que dormir : s'il se réveille tard lui aussi, le PC était occupé ailleurs.
+    if trace {
+        let fini = fini.clone();
+        std::thread::spawn(move || {
+            while !fini.load(Relaxed) {
+                let t = Instant::now();
+                sleep(Duration::from_micros(500));
+                let ms = t.elapsed().as_secs_f64() * 1e3;
+                if ms > 6.0 {
+                    let fin = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+                    eprintln!(
+                        "{:>9.1} témoin en retard {ms:.1} ms",
+                        fin.as_secs_f64() * 1e3 % 1e6
+                    );
+                }
+            }
+        });
+    }
     let bilan = |nom: &str| {
         let mut d = std::mem::take(&mut *delais.lock().unwrap());
         d.sort_by(f64::total_cmp);

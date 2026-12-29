@@ -20,8 +20,9 @@ use windows::{
         UI::{
             Shell::{
                 BHID_EnumItems, Common::ITEMIDLIST, IEnumShellItems, IShellItem, IShellItem2,
-                SEE_MASK_IDLIST, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC,
-                SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHGetIDListFromObject, SIGDN,
+                OAIF_ALLOW_REGISTRATION, OAIF_EXEC, OPENASINFO, SEE_MASK_IDLIST,
+                SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHCreateItemFromParsingName,
+                SHELLEXECUTEINFOW, SHGetIDListFromObject, SHOpenWithDialog, SIGDN,
                 SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY,
                 ShellExecuteExW,
             },
@@ -106,6 +107,18 @@ pub(crate) fn resout(entree: &mut impl Read, sortie: &mut impl Write) -> io::Res
 /// Ouvre un élément avec son application, comme un double-clic.
 pub(crate) fn ouvre(adresse: &str) -> Result<()> {
     verbe(&trouve(adresse)?, PCWSTR::null())
+}
+
+/// Le dialogue « Ouvrir avec » de Windows, puis l'ouverture dans l'application choisie.
+pub(crate) fn ouvre_avec(fichier: &str) -> Result<()> {
+    let nom = HSTRING::from(fichier);
+    let info = OPENASINFO {
+        pcszFile: PCWSTR(nom.as_ptr()),
+        oaifInFlags: OAIF_ALLOW_REGISTRATION | OAIF_EXEC,
+        ..Default::default()
+    };
+    // SAFETY: le nom vit jusqu'à la fin de l'appel, qui attend la fermeture du dialogue.
+    unsafe { SHOpenWithDialog(None, &info) }
 }
 
 /// L'épingle d'un dossier dans l'accès rapide, s'il y en a une.

@@ -6,7 +6,7 @@ use outreverre_ipc::Element;
 
 use windows::{
     Win32::{
-        Foundation::HWND,
+        Foundation::{ERROR_CANCELLED, HWND},
         Storage::FileSystem::{
             FILE_ATTRIBUTE_NORMAL, GetDiskFreeSpaceExW, GetLogicalDrives, GetVolumeInformationW,
         },
@@ -418,7 +418,11 @@ pub fn ouvre(fichier: &Path) -> Result<(), String> {
     };
     info.lpVerb = PCWSTR::null();
     // SAFETY: structure complète, chaînes vivantes pendant l'appel, COM ouvert par `avec_com`.
-    avec_com(|| unsafe { ShellExecuteExW(&mut info) }).map_err(|e| explique(&e))
+    match avec_com(|| unsafe { ShellExecuteExW(&mut info) }) {
+        // Le dialogue « Ouvrir avec » refermé sans choix n'est pas une panne.
+        Err(e) if e.code() != ERROR_CANCELLED.to_hresult() => Err(explique(&e)),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]

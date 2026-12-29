@@ -105,6 +105,9 @@ pub enum Propriete {
     Album,
     Duree,
     Hauteur,
+    Titre,
+    Auteur,
+    Pages,
 }
 
 impl Propriete {
@@ -118,6 +121,9 @@ impl Propriete {
             Self::Album => "System.Music.AlbumTitle",
             Self::Duree => "System.Media.Duration",
             Self::Hauteur => "System.Video.FrameHeight",
+            Self::Titre => "System.Title",
+            Self::Auteur => "System.Author",
+            Self::Pages => "System.Document.PageCount",
         }
     }
 }

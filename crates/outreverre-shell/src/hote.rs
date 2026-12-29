@@ -13,7 +13,7 @@ use outreverre_core::{Adresse, Entree};
 use outreverre_ipc::{DemandeFond, Element, Fond, Lecture, ecrit_texte};
 use windows::{
     Win32::{
-        Foundation::HANDLE,
+        Foundation::{ERROR_CANCELLED, HANDLE},
         System::JobObjects::{
             AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
@@ -58,8 +58,8 @@ impl<T: Send + 'static> Hote<T> {
     ) -> io::Result<Self> {
         let mut enfant = Command::new(programme)
             .args(mode)
-            // Lire des milliers de fichiers ne doit jamais ralentir une fenêtre.
-            .creation_flags(if mode == Some("cles") {
+            // Lire des milliers de fichiers ou préparer un fond ne doit pas ralentir une fenêtre.
+            .creation_flags(if matches!(mode, Some("cles" | "fond")) {
                 BELOW_NORMAL_PRIORITY_CLASS.0
             } else {
                 0
@@ -266,6 +266,14 @@ pub fn epingle(programme: &Path, dossier: &Path, oui: bool) -> Result<(), String
     ordonne(programme, mode, &dossier.to_string_lossy())
 }
 
+/// Montre le dialogue « Ouvrir avec » de Windows. Rend la main quand il se ferme.
+///
+/// # Errors
+/// Le message de Windows, sauf si l'utilisateur a renoncé.
+pub fn ouvre_avec(programme: &Path, fichier: &Path) -> Result<(), String> {
+    ordonne(programme, "avec", &fichier.to_string_lossy())
+}
+
 fn ordonne(programme: &Path, mode: &str, adresse: &str) -> Result<(), String> {
     // Hors du groupe de processus : l'application ouverte doit survivre à la fenêtre.
     let fin = Command::new(programme)
@@ -277,6 +285,8 @@ fn ordonne(programme: &Path, mode: &str, adresse: &str) -> Result<(), String> {
         .map_err(|e| explique(&Error::from(e)))?;
     match fin.code() {
         Some(0) => Ok(()),
+        // Un dialogue refermé sans choix n'est pas une panne.
+        Some(c) if HRESULT(c) == ERROR_CANCELLED.to_hresult() => Ok(()),
         Some(c) => Err(explique(&Error::from_hresult(HRESULT(c)))),
         None => Err("Le programme qui parle à Windows s'est arrêté.".into()),
     }

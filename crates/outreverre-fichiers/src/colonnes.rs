@@ -19,6 +19,7 @@ pub(crate) enum Genre {
     Photos,
     Musique,
     Videos,
+    Documents,
 }
 
 /// Titre, largeur et propriété.
@@ -31,13 +32,17 @@ impl Genre {
             | "dng" | "cr2" | "cr3" | "nef" | "arw" => Self::Photos,
             "mp3" | "flac" | "m4a" | "wma" | "ogg" | "opus" | "aac" | "wav" => Self::Musique,
             "mp4" | "mkv" | "mov" | "avi" | "wmv" | "webm" | "m4v" => Self::Videos,
+            // Pas de PDF : Windows n'en lit rien sans un logiciel de plus, et les colonnes
+            // resteraient vides.
+            "docx" | "docm" | "doc" | "dotx" | "xlsx" | "xlsm" | "xls" | "pptx" | "pptm"
+            | "ppt" => Self::Documents,
             _ => Self::General,
         }
     }
 
     /// Le genre de plus de la moitié des fichiers, sinon le genre général.
     pub(crate) fn devine(l: &Liste) -> Self {
-        let mut n = [0_usize; 4];
+        let mut n = [0_usize; 5];
         let mut total = 0;
         for e in (0..l.len().min(APERCU)).filter_map(|r| l.entree(r)) {
             if !e.est_dossier() {
@@ -47,7 +52,7 @@ impl Genre {
                 }
             }
         }
-        [Self::Photos, Self::Musique, Self::Videos]
+        [Self::Photos, Self::Musique, Self::Videos, Self::Documents]
             .into_iter()
             .find(|g| n.get(*g as usize).is_some_and(|n| n * 2 > total))
             .unwrap_or_default()
@@ -68,6 +73,11 @@ impl Genre {
             Self::Videos => &[
                 ("Durée", 80.0, Propriete::Duree),
                 ("Hauteur", 80.0, Propriete::Hauteur),
+            ],
+            Self::Documents => &[
+                ("Titre", 160.0, Propriete::Titre),
+                ("Auteur", 120.0, Propriete::Auteur),
+                ("Pages", 70.0, Propriete::Pages),
             ],
         }
     }
@@ -133,5 +143,7 @@ mod tests {
         assert_eq!(genre(&["a.mp3", "b.flac", "c.jpg"]), Genre::Musique);
         assert_eq!(genre(&["a.mp4", "b.txt"]), Genre::General);
         assert_eq!(genre(&["a.mkv"]), Genre::Videos);
+        assert_eq!(genre(&["a.docx", "b.XLSX", "c.pdf"]), Genre::Documents);
+        assert_eq!(genre(&["a.pdf"]), Genre::General);
     }
 }

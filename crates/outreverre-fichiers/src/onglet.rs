@@ -35,6 +35,8 @@ pub(crate) enum Nouvelle {
     Verre(bool, verre::Recu),
     /// Numéro de la vitre, et ce qu'elle dit.
     Vitre(u32, outreverre_vitre::Avis),
+    /// Rien de neuf, sinon du temps passé.
+    Redessine,
     /// Extension, et nom que Windows donne à ce type.
     Types(Vec<(String, Option<String>)>),
 }

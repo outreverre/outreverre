@@ -235,6 +235,7 @@ impl Fenetre {
                 self.verre.recoit(r, cx);
             }
             Nouvelle::Vitre(n, a) => self.verre.avise(n, a),
+            Nouvelle::Redessine => {}
             Nouvelle::Disques(d) => {
                 self.poste.disques = d;
                 self.montre_ce_pc();
@@ -476,6 +477,20 @@ impl Fenetre {
         })
     }
 
+    /// « Ouvrir avec » pour le fichier choisi. Un élément sans chemin n'a que son ouverture.
+    fn ouvre_avec(&mut self) {
+        let choisi = self.o.rang_actif().and_then(|r| self.cible(r));
+        let Some(Cible::Fichier(p)) = choisi else {
+            return;
+        };
+        self.o.message = None;
+        let o = self.o.ouverture;
+        ailleurs(&self.envoi, move || {
+            let r = hote::ouvre_avec(&hote::programme(), &p);
+            r.err().map(|m| Nouvelle::Echec(o, m))
+        });
+    }
+
     fn ouvre_rang(&mut self, rang: usize) {
         match self.cible(rang) {
             Some(Cible::Lieu(l)) => self.va(l),
@@ -619,6 +634,7 @@ impl Fenetre {
             }
             ("g", true, false) => self.groupe(),
             ("p", true, false) if m.shift => self.epingle(),
+            ("o", true, false) if m.shift => self.ouvre_avec(),
             ("f8", ..) => self.change_de_verre(cx),
             ("n", true, false) => {
                 let ici = Some(self.o.lieux.actuel().adresse());

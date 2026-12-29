@@ -42,11 +42,12 @@ fn main() {
         Some("proprietes") => proprietes::sert(entree, sortie, proprietes::affiche),
         Some("cles") => proprietes::sert(entree, sortie, proprietes::brute),
         Some("resout") => lieux::resout(entree, sortie),
-        Some(ordre @ ("ouvre" | "epingle" | "detache")) => {
+        Some(ordre @ ("ouvre" | "avec" | "epingle" | "detache")) => {
             let adresse = arguments.next().unwrap_or_default();
             let r = match ordre {
                 "epingle" => lieux::epingle(&adresse, true),
                 "detache" => lieux::epingle(&adresse, false),
+                "avec" => lieux::ouvre_avec(&adresse),
                 _ => lieux::ouvre(&adresse),
             };
             std::process::exit(r.err().map_or(0, |e| e.code().0));

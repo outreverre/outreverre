@@ -133,18 +133,18 @@ Cette matrice dit ce que « 100 % fonctionnel » veut dire : toutes les lignes s
 
 | N° | Fonction | Prio | Phase | API visée | Statut | Test qui la prouve | État |
 |---|---|---|---|---|---|---|---|
-| FIC-01 | Parcourir tout l'espace de noms du Shell | P0 | 1 | `IShellItem2`, `IEnumShellItems`, PIDL | D | Ce PC, bibliothèques, réseau, téléphone, archive | 🟡 |
-| FIC-02 | 100 000 fichiers sans blocage | P0 | 1 | `GetFileInformationByHandleEx`, voie rapide pour les disques locaux | D | Premier lot en moins de 100 ms, aucun blocage au-delà de 16 ms | 🟡 |
+| FIC-01 | Parcourir tout l'espace de noms du Shell | P0 | 1 | `IShellItem2`, `IEnumShellItems`, PIDL | D | Ce PC, bibliothèques, réseau, téléphone, archive | 🟢 |
+| FIC-02 | 100 000 fichiers sans blocage | P0 | 1 | `GetFileInformationByHandleEx`, voie rapide pour les disques locaux | D | Premier lot en moins de 100 ms, aucun blocage au-delà de 16 ms | 🟢 |
 | FIC-03 | Vues détails, liste, icônes, vignettes | P0 | 1 | Modèle propre à Outreverre | D | Changement de vue sans perte de sélection | 🟢 |
 | FIC-04 | Tri, groupes, filtres | P0 | 1 | `StrCmpLogicalW`, `IPropertyStore` | D | Tests par propriétés : ordre total et stable | 🟢 |
-| FIC-05 | Colonnes de propriétés | P1 | 1 | `IPropertySystem` | D | Photos, musique et documents comparés à l'Explorateur | 🟡 |
-| FIC-06 | Onglets et plusieurs fenêtres | P1 | 1 | Modèle propre à Outreverre | D | Cinquante onglets, restaurés après relance | 🟡 |
-| FIC-07 | Chemin cliquable et saisie | P0 | 1 | `SHParseDisplayName` | D | Chemin long, UNC, `shell:`, variable d'environnement | 🟡 |
+| FIC-05 | Colonnes de propriétés | P1 | 1 | `IPropertySystem` | D | Photos, musique et documents comparés à l'Explorateur | 🟢 |
+| FIC-06 | Onglets et plusieurs fenêtres | P1 | 1 | Modèle propre à Outreverre | D | Cinquante onglets, restaurés après relance | 🟢 |
+| FIC-07 | Chemin cliquable et saisie | P0 | 1 | `SHParseDisplayName` | D | Chemin long, UNC, `shell:`, variable d'environnement | 🟢 |
 | FIC-08 | Tout au clavier | P0 | 1 | Raccourcis habituels | D | Parcours complet sans souris | 🟢 |
 | FIC-09 | Suivre les changements | P0 | 1 | `ReadDirectoryChangesExW`, `SHChangeNotifyRegister` | D | Dix mille créations en rafale : vue exacte | 🟢 |
 | FIC-10 | Icônes et vignettes | P0 | 1 | `IShellItemImageFactory`, dans l'hôte | D | Extension défaillante : l'hôte tombe, pas la fenêtre | 🟢 |
 | FIC-11 | Accès rapide et favoris | P1 | 1 | `FOLDERID_QuickAccess` et liste propre | P | Épingles de l'Explorateur reprises | 🟢 |
-| FIC-12 | Ouvrir, ouvrir avec | P0 | 1 | `ShellExecuteExW`, `SHOpenWithDialog` | D | Type inconnu : dialogue de Windows affiché | 🟡 |
+| FIC-12 | Ouvrir, ouvrir avec | P0 | 1 | `ShellExecuteExW`, `SHOpenWithDialog` | D | Type inconnu : dialogue de Windows affiché | 🟢 |
 | FIC-13 | Copier et déplacer | P0 | 2 | `CopyFile2`, `IFileOperation` hors disque local | D | Coupures brutales dans un VHDX : aucune perte | ⬜ |
 | FIC-14 | Conserver flux, dates, attributs, ACL, liens | P0 | 2 | `BackupRead`, `SetNamedSecurityInfoW` | D | Comparaison octet et métadonnées, avant et après | ⬜ |
 | FIC-15 | Renommer, en série aussi | P0 | 2 | `SetFileInformationByHandle` | D | Permutation de noms, casse seule, échec au milieu | ⬜ |
