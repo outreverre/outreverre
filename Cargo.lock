@@ -3983,6 +3983,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "prototype-vitre"
+version = "0.0.0"
+dependencies = [
+ "png",
+ "windows 0.101.0",
+]
+
+[[package]]
 name = "pxfm"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -3,7 +3,7 @@
 use std::ffi::c_void;
 use std::mem::size_of;
 
-use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Foundation::{HMODULE, RECT};
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile};
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP, D3D_SHADER_MACRO, ID3DBlob,
@@ -197,6 +197,20 @@ impl Gpu {
         ech: &ID3D11SamplerState,
         tampons: &[Option<ID3D11Buffer>],
     ) {
+        let vues = sources.map(|s| s.map(|s| &s.srv));
+        self.dessine_vues(passe, cible, vues, melange, ech, tampons);
+    }
+
+    /// Comme `dessine`, avec des sources que nous n'avons pas créées.
+    pub(crate) fn dessine_vues(
+        &self,
+        passe: &Passe,
+        cible: &Image,
+        sources: [Option<&ID3D11ShaderResourceView>; 2],
+        melange: Option<&ID3D11BlendState>,
+        ech: &ID3D11SamplerState,
+        tampons: &[Option<ID3D11Buffer>],
+    ) {
         let vue = D3D11_VIEWPORT {
             Width: cible.l as f32,
             Height: cible.h as f32,
@@ -216,7 +230,7 @@ impl Gpu {
             c.VSSetConstantBuffers(0, Some(tampons));
             c.PSSetConstantBuffers(0, Some(tampons));
             c.PSSetSamplers(0, Some(&[Some(ech.clone())]));
-            c.PSSetShaderResources(0, Some(&sources.map(|s| s.map(|s| s.srv.clone()))));
+            c.PSSetShaderResources(0, Some(&sources.map(|s| s.cloned())));
             c.Draw(4, 0);
             c.PSSetShaderResources(0, Some(&[None, None]));
         }
@@ -272,6 +286,51 @@ impl Gpu {
             self.ctx.Unmap(&t, 0);
         }
         Ok(out)
+    }
+}
+
+impl Gpu {
+    /// Relit une zone d'une texture BVRA étrangère, en RVBA opaque.
+    // Sert au prototype (f), qui reprend ce fichier.
+    #[allow(dead_code)]
+    pub(crate) fn relit_zone(&self, t: &ID3D11Texture2D, z: RECT) -> Res<(Vec<u8>, u32, u32)> {
+        let mut d = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: sortie locale.
+        unsafe { t.GetDesc(&mut d) };
+        let zone = D3D11_BOX {
+            left: z.left as u32,
+            top: z.top as u32,
+            front: 0,
+            right: (z.right as u32).min(d.Width),
+            bottom: (z.bottom as u32).min(d.Height),
+            back: 1,
+        };
+        let (l, h) = (zone.right - zone.left, zone.bottom - zone.top);
+        let copie = self.image(l, h)?;
+        d.Width = l;
+        d.Height = h;
+        d.MipLevels = 1;
+        d.Usage = D3D11_USAGE_DEFAULT;
+        d.BindFlags = D3D11_BIND_SHADER_RESOURCE.0 as u32;
+        d.MiscFlags = 0;
+        d.CPUAccessFlags = 0;
+        let mut n = None;
+        // SAFETY: zone bornée par la source, destination de cette taille et de ce format.
+        unsafe {
+            self.dev.CreateTexture2D(&d, None, Some(&mut n))?;
+            let n = cree(n.clone())?;
+            self.ctx
+                .CopySubresourceRegion(&n, 0, 0, 0, 0, t, 0, Some(&zone));
+        }
+        let mut px = self.relit(&Image {
+            tex: cree(n)?,
+            ..copie
+        })?;
+        for [b, _, r, a] in px.as_chunks_mut::<4>().0 {
+            std::mem::swap(b, r);
+            *a = 255;
+        }
+        Ok((px, l, h))
     }
 }
 
