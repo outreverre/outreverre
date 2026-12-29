@@ -11,7 +11,12 @@ pub(crate) const TEXTE: &str = "Segoe UI Variable Text";
 pub(crate) const TITRE: &str = "Segoe UI Variable Display";
 const GLYPHES: &str = "Segoe Fluent Icons";
 
+/// Aplat sous le verre. Il se voit aussi à cheval sur deux écrans, là où le fond d'écran s'arrête :
+/// il suit donc l'ambiance.
 pub(crate) fn fond() -> Background {
+    if AUBE.get() {
+        return rgb(0xef_ec_f0).into();
+    }
     linear_gradient(
         155.0,
         linear_color_stop(rgb(0x0f_1d_52), 0.0),

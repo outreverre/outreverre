@@ -69,6 +69,8 @@ struct Fenetre {
     tire: Option<Pixels>,
     defilement_onglets: ScrollHandle,
     verre: Verre,
+    /// Verre choisi à l'instant, dit au pied de la fenêtre.
+    annonce: Option<&'static str>,
     icones: Icones,
     proprietes: Proprietes,
     types: Types,
@@ -115,7 +117,7 @@ impl Fenetre {
         // Le verre reste calé sur l'écran quand la fenêtre glisse dessus.
         let bouge = cx.observe_window_bounds(window, |f: &mut Self, window, cx| {
             f.verre.suit(window, &f.envoi);
-            if f.verre.present() {
+            if f.verre.present() && !f.verre.en_direct() {
                 cx.notify();
             }
         });
@@ -171,7 +173,8 @@ impl Fenetre {
             focus,
             tire: None,
             defilement_onglets: ScrollHandle::new(),
-            verre: Verre::default(),
+            verre: Verre::new(),
+            annonce: None,
             icones: icones::icones(envoi.clone()),
             proprietes: colonnes::proprietes(envoi.clone()),
             types: Types::default(),
@@ -222,9 +225,11 @@ impl Fenetre {
             }
             Nouvelle::Types(v) => self.types.recoit(v),
             Nouvelle::Acces(p) => self.acces = p,
-            Nouvelle::Verre(r) => {
+            Nouvelle::Verre(permise, r) => {
+                self.verre.permise = permise;
                 self.verre.recoit(r, cx);
             }
+            Nouvelle::Vitre(n, a) => self.verre.avise(n, a),
             Nouvelle::Disques(d) => {
                 self.poste.disques = d;
                 self.montre_ce_pc();
@@ -577,6 +582,7 @@ impl Fenetre {
                 }
             }
             ("g", true, false) => self.groupe(),
+            ("f8", ..) => self.change_de_verre(cx),
             ("n", true, false) => {
                 let ici = Some(self.o.lieux.actuel().adresse());
                 cx.defer(move |cx| ouvre(Depart::Adresse(ici), true, cx));
@@ -1337,7 +1343,21 @@ impl Fenetre {
         )
     }
 
-    /// Les groupes, puis les façons de montrer le dossier.
+    /// Net partout, adouci sous la liste, ou fond d'écran seul.
+    fn change_de_verre(&mut self, cx: &mut Context<'_, Self>) {
+        self.verre.change();
+        self.annonce = Some(self.verre.vue.nom());
+        cx.spawn(async move |f, cx| {
+            cx.background_executor().timer(Duration::from_secs(3)).await;
+            let _ = f.update(cx, |f, cx| {
+                f.annonce = None;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Le verre, les groupes, puis les façons de montrer le dossier.
     fn choix_de_vue(&self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
         let vues = [
             ("details", "\u{e8fd}", "Détails", Affichage::Details),
@@ -1368,6 +1388,15 @@ impl Fenetre {
         div()
             .flex()
             .gap_1()
+            .child(
+                bouton("verre", "\u{e7b3}", "Changer de verre", false).on_click(cx.listener(
+                    |f, _, window, cx| {
+                        f.change_de_verre(cx);
+                        window.focus(&f.focus, cx);
+                        cx.notify();
+                    },
+                )),
+            )
             .child(
                 bouton("grouper", "\u{f168}", "Grouper", groupe).on_click(cx.listener(
                     |f, _, window, cx| {
@@ -1509,6 +1538,7 @@ impl Fenetre {
             .text_size(px(12.0))
             .text_color(theme::doux())
             .child(texte)
+            .children(self.annonce.map(|v| format!("Verre : {v}")))
             .children(
                 self.o
                     .message
@@ -1544,6 +1574,7 @@ impl Fenetre {
 impl Render for Fenetre {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         self.mesure(window);
+        self.verre.accorde(window, &self.envoi);
         theme::ambiance(self.verre.clair());
         self.icones.commence();
         self.proprietes.commence();
@@ -1569,7 +1600,7 @@ impl Render for Fenetre {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme::fond())
+            .when(!self.verre.en_direct(), |d| d.bg(theme::fond()))
             .relative()
             .font_family(theme::TEXTE)
             .text_size(px(13.0))

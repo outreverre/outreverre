@@ -12,6 +12,7 @@ outreverre-core = { path = "../outreverre-core" }
 outreverre-ipc = { path = "../outreverre-ipc" }
 outreverre-shell = { path = "../outreverre-shell" }
 outreverre-verre = { path = "../outreverre-verre" }
+outreverre-vitre = { path = "../outreverre-vitre" }
 
 # Interface. Versions figées : GPUI change son API entre deux versions 0.x.
 gpui = { version = "=0.3.0", default-features = false, features = ["windows-manifest"] }

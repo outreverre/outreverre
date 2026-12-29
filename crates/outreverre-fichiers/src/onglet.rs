@@ -31,7 +31,10 @@ pub(crate) enum Nouvelle {
     Echec(u64, String),
     Icone(Cle, Recue),
     Proprietes(colonnes::Cle, Valeurs),
-    Verre(verre::Recu),
+    /// Transparence permise ou non, et le fond d'écran.
+    Verre(bool, verre::Recu),
+    /// Numéro de la vitre, et ce qu'elle dit.
+    Vitre(u32, outreverre_vitre::Avis),
     /// Extension, et nom que Windows donne à ce type.
     Types(Vec<(String, Option<String>)>),
 }

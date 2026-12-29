@@ -1,8 +1,8 @@
 # ADR 0013 : voir les fenêtres situées derrière
 
 - **Date** : 2026-12-29
-- **État** : but décidé par le mainteneur ; voie recommandée, pas encore intégrée
-- **Code** : `prototypes/vitre`, jetable
+- **État** : accepté et intégré
+- **Code** : `outreverre-vitre`, `outreverre-fichiers::verre` ; prototype `prototypes/vitre`
 
 ## But
 
@@ -52,8 +52,28 @@ Vitre de 1060 x 660 à 100 %, trois fenêtres d'essai derrière, carte graphique
 - **Lire du texte par-dessus du texte net est pénible**, même avec un contraste suffisant. Sur un fond qui mêle clair et sombre, la teinte nécessaire grise aussi les parties sombres. C'est le vrai arbitrage, à juger à l'œil.
 - Non mesuré : le retard entre une fenêtre de derrière et son reflet, la consommation sur batterie, deux écrans d'échelles différentes, une vidéo protégée, un jeu en plein écran, dix fenêtres ou plus.
 
-## Pour intégrer
+## Intégration dans la fenêtre de fichiers
 
-1. La vitre devient une fenêtre à part, placée sous la fenêtre GPUI rendue transparente, comme pour la barre (ADR 0003).
-2. La capture s'arrête quand la fenêtre est réduite, cachée ou couverte.
-3. Sans capture possible, on revient au verre actuel (ADR 0011).
+- **La vitre est une fenêtre à part**, posée juste sous celle de GPUI, qui devient transparente une fois la première image prête. Elle a son propre fil et sa propre carte graphique : la fenêtre de fichiers ne l'attend jamais.
+- **Trois vues, par le bouton en forme d'œil ou `F8`** : adoucie sous la liste (flou de 2,5 px, au départ), nette partout, fond d'écran seul. La dernière sert à partager cette fenêtre sans montrer ce qui est derrière. Le choix est retenu.
+- **L'ambiance claire ou sombre suit ce qui est derrière**, avec un écart pour ne pas hésiter.
+- **La capture s'arrête** quand la fenêtre est réduite, masquée ou entièrement couverte par une autre.
+- **Repli** : en cas de panne, on revient au verre du fond d'écran (ADR 0011). Il sert aussi si la transparence est coupée, en contraste élevé, à distance ou en économiseur de batterie.
+- **Les animations de Windows à la réduction et à l'agrandissement sont coupées** tant que la vitre est là : Windows animait la fenêtre sans la vitre.
+
+### Mesuré
+
+Fenêtre de 1060 x 660 à 100 %, sur secteur.
+
+- 100 000 fichiers, huit passages : 8,1 ms de blocage au pire dans les gestes, 9,5 à 10,4 ms pendant l'ouverture sur sept passages. **Le huitième a atteint 33,6 ms**, au-delà du but ; il ne s'est pas reproduit et sa cause n'est pas connue. Avec le fond d'écran seul, cinq passages : 8,0 ms au pire à l'ouverture.
+- Immobile : 1,3 à 1,4 % d'un cœur, contre 1,1 % avec le fond d'écran seul. Mémoire privée : 146 Mo contre 107.
+- Une fenêtre s'anime derrière : environ 10 % d'un cœur et 6,7 % de la carte graphique.
+
+### Vérifié sur des captures
+
+Les trois vues, la réduction puis le retour, une fenêtre à cheval sur deux écrans de même échelle, et le repli après une panne provoquée.
+
+### Reste à vérifier
+
+- Deux écrans d'échelles différentes, et la consommation réelle sur batterie.
+- Hors de la liste, le volet de gauche et le bandeau restent nets : un texte situé juste derrière y gêne la lecture.
