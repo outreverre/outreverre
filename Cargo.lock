@@ -3519,6 +3519,7 @@ dependencies = [
  "outreverre-ipc",
  "outreverre-shell",
  "png",
+ "raw-window-handle",
  "unicode-segmentation",
  "windows 0.101.0",
 ]

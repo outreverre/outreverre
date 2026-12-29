@@ -10,7 +10,7 @@ use std::{
 };
 
 use outreverre_core::{Adresse, Entree};
-use outreverre_ipc::{Element, Lecture, ecrit_texte};
+use outreverre_ipc::{DemandeFond, Element, Fond, Lecture, ecrit_texte};
 use windows::{
     Win32::{
         Foundation::HANDLE,
@@ -240,4 +240,13 @@ pub fn ouvre(programme: &Path, adresse: &str) -> Result<(), String> {
 /// Le message de Windows, ou le nôtre si l'hôte ne répond pas.
 pub fn epingles(programme: &Path) -> Result<Vec<Entree>, String> {
     tout(Catalogue::lance(programme, "epingles", "")?)
+}
+
+/// Le fond de l'écran qui contient ce point, préparé pour servir de verre. Sans pixels si `connu`
+/// en est déjà la signature.
+#[must_use]
+pub fn fond(programme: &Path, d: &DemandeFond) -> Option<Fond> {
+    let mut h = Hote::lance(programme, Some("fond"), Fond::lit).ok()?;
+    d.ecrit(&mut h.entree).ok()?;
+    h.messages.recv_timeout(PATIENCE).ok()?.ok()
 }

@@ -286,10 +286,107 @@ impl Proprietes {
     }
 }
 
+/// Plus grand côté d'un fond d'écran préparé.
+const FOND_MAX: u32 = 8192;
+
+/// Demande le fond de l'écran qui contient ce point, préparé pour servir de verre.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DemandeFond {
+    pub x: i32,
+    pub y: i32,
+    /// Signature du fond déjà reçu, pour ne pas le refaire.
+    pub connu: String,
+}
+
+/// Fond préparé, BGRA opaque, à une fraction de la taille de l'écran. Sans pixels : rien n'a changé.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Fond {
+    pub signature: String,
+    pub largeur: u32,
+    pub hauteur: u32,
+    pub pixels: Vec<u8>,
+}
+
+impl DemandeFond {
+    /// # Errors
+    /// Si le tuyau est fermé, ou la signature trop longue.
+    pub fn ecrit(&self, w: &mut impl Write) -> io::Result<()> {
+        w.write_all(&self.x.to_le_bytes())?;
+        w.write_all(&self.y.to_le_bytes())?;
+        ecrit_texte(w, &self.connu)?;
+        w.flush()
+    }
+
+    /// # Errors
+    /// Si le tuyau est fermé, ou le message faux.
+    pub fn lit(r: &mut impl Read) -> io::Result<Self> {
+        Ok(Self {
+            x: i32::from_le_bytes(lis(r)?),
+            y: i32::from_le_bytes(lis(r)?),
+            connu: lit_texte(r)?,
+        })
+    }
+}
+
+impl Fond {
+    /// # Errors
+    /// Si le tuyau est fermé.
+    pub fn ecrit(&self, w: &mut impl Write) -> io::Result<()> {
+        ecrit_texte(w, &self.signature)?;
+        w.write_all(&self.largeur.to_le_bytes())?;
+        w.write_all(&self.hauteur.to_le_bytes())?;
+        w.write_all(&self.pixels)?;
+        w.flush()
+    }
+
+    /// # Errors
+    /// Si le tuyau est fermé, ou le message faux.
+    pub fn lit(r: &mut impl Read) -> io::Result<Self> {
+        let signature = lit_texte(r)?;
+        let largeur = u32::from_le_bytes(lis(r)?);
+        let hauteur = u32::from_le_bytes(lis(r)?);
+        if largeur > FOND_MAX || hauteur > FOND_MAX {
+            return Err(faux("fond trop grand"));
+        }
+        let mut pixels = vec![0; largeur as usize * hauteur as usize * 4];
+        r.read_exact(&mut pixels)?;
+        Ok(Self {
+            signature,
+            largeur,
+            hauteur,
+            pixels,
+        })
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fond_aller_et_retour() {
+        let d = DemandeFond {
+            x: -5,
+            y: 9,
+            connu: "é".into(),
+        };
+        let f = Fond {
+            signature: "s".into(),
+            largeur: 1,
+            hauteur: 2,
+            pixels: (0..8).collect(),
+        };
+        let mut t = Vec::new();
+        d.ecrit(&mut t).unwrap();
+        f.ecrit(&mut t).unwrap();
+        let mut r = t.as_slice();
+        assert_eq!(DemandeFond::lit(&mut r).unwrap(), d);
+        assert_eq!(Fond::lit(&mut r).unwrap(), f);
+        assert!(
+            Fond::lit(&mut [0_u8, 0, 0, 0, 255, 255, 255, 255, 1, 0, 0, 0].as_slice()).is_err()
+        );
+    }
 
     #[test]
     fn proprietes_aller_et_retour() {

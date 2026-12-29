@@ -24,6 +24,8 @@ mod reserve;
 mod saisie;
 #[cfg(windows)]
 mod theme;
+#[cfg(windows)]
+mod verre;
 
 #[cfg(windows)]
 fn main() {

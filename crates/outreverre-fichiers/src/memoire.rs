@@ -38,6 +38,7 @@ fn ecrit(onglets: &[Souvenir], courant: usize) -> String {
             Affichage::Details => 'd',
             Affichage::Liste => 'l',
             Affichage::Icones => 'i',
+            Affichage::Vignettes => 'v',
         };
         let ici = if i == courant { '*' } else { ' ' };
         // Une tabulation est interdite dans un nom Windows.
@@ -99,6 +100,7 @@ fn comprend(texte: &str) -> (Vec<Souvenir>, usize) {
             affichage: match vue {
                 'l' => Affichage::Liste,
                 'i' => Affichage::Icones,
+                'v' => Affichage::Vignettes,
                 _ => Affichage::Details,
             },
         });
@@ -170,6 +172,8 @@ mod tests {
                 },
                 affichage: if i % 5 == 0 {
                     Affichage::Icones
+                } else if i % 7 == 0 {
+                    Affichage::Vignettes
                 } else {
                     Affichage::Liste
                 },

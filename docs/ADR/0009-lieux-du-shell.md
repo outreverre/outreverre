@@ -27,7 +27,7 @@ Ces lieux ne sont pas des dossiers du disque. Seul le Shell de Windows sait les 
 
 ## Ce qui manque
 
-- **Aucun téléphone ni appareil photo essayé**, et aucun vrai partage réseau.
+- Un téléphone apparaît dans Ce PC, vu par l'utilisateur. **Son contenu n'a pas été parcouru**, et aucun vrai partage réseau n'a été essayé.
 - L'ouverture d'un fichier d'archive n'est pas démontrée. Windows accepte la demande, mais l'environnement d'essai ne trouvait aucune application associée, même pour un fichier texte ordinaire.
 - Un programme lancé depuis une archive attend une confirmation de Windows, qui peut s'afficher derrière la fenêtre.
 - Ces lieux ne se mettent pas à jour seuls : `F5` les relit.

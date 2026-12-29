@@ -66,3 +66,9 @@ fn dessinable(i: Image) -> Recue {
     let t = image::RgbaImage::from_raw(i.largeur.into(), i.hauteur.into(), i.pixels)?;
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(t)])))
 }
+
+pub(crate) fn poids(i: &Recue) -> usize {
+    i.as_ref()
+        .and_then(|i| i.as_bytes(0))
+        .map_or(0, <[u8]>::len)
+}

@@ -17,8 +17,13 @@ pub(crate) fn fond() -> Background {
     )
 }
 
-pub(crate) fn contenu() -> Rgba {
-    rgba(0x04_06_12_8c)
+/// Voile sous la liste. Celui du verre suit la direction artistique : 34 %.
+pub(crate) fn contenu(verre: bool) -> Rgba {
+    if verre {
+        rgba(0x00_00_00_57)
+    } else {
+        rgba(0x04_06_12_8c)
+    }
 }
 
 pub(crate) fn clair() -> Rgba {

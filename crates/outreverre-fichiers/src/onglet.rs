@@ -14,7 +14,11 @@ use outreverre_shell::{
 use crate::{
     colonnes::{self, Genre, Valeurs},
     icones::{Cle, Recue},
+    verre,
 };
+
+/// Au-delà, une liste est libérée hors du fil d'interface.
+const LOURDE: usize = 5_000;
 
 /// Ce que les fils rapportent à la fenêtre. Le numéro est celui de l'ouverture qui a demandé.
 pub(crate) enum Nouvelle {
@@ -27,6 +31,7 @@ pub(crate) enum Nouvelle {
     Echec(u64, String),
     Icone(Cle, Recue),
     Proprietes(colonnes::Cle, Valeurs),
+    Verre(verre::Recu),
 }
 
 /// Ce que contient Ce PC.
@@ -68,6 +73,7 @@ pub(crate) enum Affichage {
     Details,
     Liste,
     Icones,
+    Vignettes,
 }
 
 impl Affichage {
@@ -77,6 +83,16 @@ impl Affichage {
             Self::Details => (f32::INFINITY, 32.0),
             Self::Liste => (230.0, 32.0),
             Self::Icones => (118.0, 112.0),
+            Self::Vignettes => (166.0, 188.0),
+        }
+    }
+
+    /// Côté de l'image d'un élément.
+    pub(crate) fn cote(self) -> f32 {
+        match self {
+            Self::Details | Self::Liste => 20.0,
+            Self::Icones => 52.0,
+            Self::Vignettes => 128.0,
         }
     }
 }
@@ -173,7 +189,11 @@ impl Onglet {
     pub(crate) fn recoit(&mut self, v: Vue) {
         self.selection.suit(&self.vue.liste, &v.liste);
         self.genre = Genre::devine(&v.liste);
-        self.vue = v;
+        let ancienne = std::mem::replace(&mut self.vue, v);
+        if ancienne.liste.len() > LOURDE {
+            // Rendre la mémoire de 100 000 éléments prend plusieurs millisecondes.
+            std::thread::spawn(move || drop(ancienne));
+        }
         if let Some(nom) = &self.attendu {
             let l = &self.vue.liste;
             let trouve = (0..l.len()).find(|&i| l.entree(i).is_some_and(|e| *e.nom == **nom));

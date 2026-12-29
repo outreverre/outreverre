@@ -21,6 +21,8 @@ async-channel = "2"
 image = { version = "0.25", default-features = false }
 # Déplace le curseur d'un caractère visible à la fois. Déjà dans l'arbre de GPUI.
 unicode-segmentation = "1"
+# Le `HWND` d'une fenêtre GPUI.
+raw-window-handle = "0.6"
 
 # Mesure des blocages, vue de l'extérieur du processus.
 [target.'cfg(windows)'.dev-dependencies.windows]

@@ -7,8 +7,8 @@ use outreverre_shell::{
     service::{Demande, Service},
 };
 
-/// Réponses gardées par génération. Deux générations vivent à la fois.
-const GENERATION: usize = 600;
+/// Octets gardés par génération. Deux générations vivent à la fois.
+const GENERATION: usize = 24 << 20;
 /// Au-delà, l'extension est tenue pour figée. Une vidéo sur le réseau peut être lente.
 const PATIENCE: Duration = Duration::from_secs(8);
 
@@ -22,6 +22,8 @@ pub(crate) struct Reserve<K, V, D> {
     manquantes: Vec<(K, D)>,
     /// Dernière liste envoyée, pour ne pas répéter la même à chaque image dessinée.
     envoyees: Vec<K>,
+    /// Poids de la génération récente.
+    poids: usize,
 }
 
 impl<K: Clone + Eq + Hash + Send + 'static, V: Clone, D: Demande + Clone> Reserve<K, V, D> {
@@ -34,6 +36,7 @@ impl<K: Clone + Eq + Hash + Send + 'static, V: Clone, D: Demande + Clone> Reserv
             anciennes: HashMap::new(),
             manquantes: Vec::new(),
             envoyees: Vec::new(),
+            poids: 0,
         }
     }
 
@@ -70,11 +73,14 @@ impl<K: Clone + Eq + Hash + Send + 'static, V: Clone, D: Demande + Clone> Reserv
     }
 
     /// Range une réponse. Rend celles qui n'ont plus de place.
-    pub(crate) fn recoit(&mut self, cle: K, v: V) -> Vec<V> {
+    pub(crate) fn recoit(&mut self, cle: K, v: V, poids: usize) -> Vec<V> {
         self.recentes.insert(cle, v);
-        if self.recentes.len() <= GENERATION {
+        // Une clé pèse aussi : un chemin, et sa place dans la table.
+        self.poids += poids + 512;
+        if self.poids <= GENERATION {
             return Vec::new();
         }
+        self.poids = 0;
         let recentes = std::mem::take(&mut self.recentes);
         std::mem::replace(&mut self.anciennes, recentes)
             .into_values()

@@ -7,6 +7,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod fond;
+#[cfg(windows)]
 mod images;
 #[cfg(windows)]
 mod lieux;
@@ -34,6 +36,7 @@ fn main() {
     let _ = match arguments.next().as_deref() {
         Some("liste") => lieux::liste(entree, sortie),
         Some("epingles") => lieux::epingles(sortie),
+        Some("fond") => fond::prepare(entree, sortie),
         Some("proprietes") => proprietes::sert(entree, sortie),
         Some("resout") => lieux::resout(entree, sortie),
         Some("ouvre") => {

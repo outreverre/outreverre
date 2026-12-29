@@ -30,6 +30,7 @@ use crate::{
     onglet::{Affichage, Nouvelle, Onglet, Poste, Souvenir, ailleurs, lit_acces, lit_ce_pc},
     saisie::{Geste, Saisie},
     theme,
+    verre::Verre,
 };
 
 /// Au-delà, une nouvelle lettre commence une nouvelle recherche.
@@ -66,6 +67,7 @@ struct Fenetre {
     /// Écart entre la souris et le haut du curseur de défilement, pendant qu'on le tire.
     tire: Option<Pixels>,
     defilement_onglets: ScrollHandle,
+    verre: Verre,
     icones: Icones,
     proprietes: Proprietes,
     /// Colonnes ajoutées aux détails, si la fenêtre est assez large.
@@ -108,6 +110,19 @@ impl Fenetre {
         let (envoi, reception) = async_channel::unbounded();
         let saisie = cx.new(Saisie::new);
         let abonnement = cx.subscribe_in(&saisie, window, Self::saisi);
+        // Le verre reste calé sur l'écran quand la fenêtre glisse dessus.
+        let bouge = cx.observe_window_bounds(window, |f: &mut Self, window, cx| {
+            f.verre.suit(window, &f.envoi);
+            if f.verre.present() {
+                cx.notify();
+            }
+        });
+        // Pas de surveillance : un fond ou un réglage changé se voit au retour sur la fenêtre.
+        let active = cx.observe_window_activation(window, |f: &mut Self, window, _| {
+            if window.is_window_active() {
+                f.verre.verifie(window, &f.envoi);
+            }
+        });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         cx.spawn(async move |f, cx| Self::ecoute(reception, &f, cx).await)
@@ -154,12 +169,14 @@ impl Fenetre {
             focus,
             tire: None,
             defilement_onglets: ScrollHandle::new(),
+            verre: Verre::default(),
             icones: icones::icones(envoi.clone()),
             proprietes: colonnes::proprietes(envoi.clone()),
             extra: Genre::General,
             envoi,
-            _abonnements: vec![abonnement],
+            _abonnements: vec![abonnement, bouge, active],
         };
+        f.verre.verifie(window, &f.envoi);
         f.charge();
         f.defilement_onglets.scroll_to_item(courant);
         f
@@ -192,14 +209,20 @@ impl Fenetre {
             }
             Nouvelle::Icone(c, i) => {
                 // Rend aussi leur place dans la mémoire du GPU.
-                for i in self.icones.recoit(c, i).into_iter().flatten() {
+                let poids = icones::poids(&i);
+                for i in self.icones.recoit(c, i, poids).into_iter().flatten() {
                     cx.drop_image(i, None);
                 }
             }
             Nouvelle::Proprietes(c, v) => {
-                self.proprietes.recoit(c, v);
+                self.proprietes.recoit(c, v, 0);
             }
             Nouvelle::Acces(p) => self.acces = p,
+            Nouvelle::Verre(r) => {
+                if let Some(i) = self.verre.recoit(r) {
+                    cx.drop_image(i, None);
+                }
+            }
             Nouvelle::Disques(d) => {
                 self.poste.disques = d;
                 self.montre_ce_pc();
@@ -559,7 +582,8 @@ impl Fenetre {
             }
             (c, true, false) if m.shift => match chiffre(c) {
                 // Les numéros de l'Explorateur.
-                Some(2..=4) => self.affiche(Affichage::Icones),
+                Some(1 | 2) => self.affiche(Affichage::Vignettes),
+                Some(3 | 4) => self.affiche(Affichage::Icones),
                 Some(5) => self.affiche(Affichage::Liste),
                 Some(6) => self.affiche(Affichage::Details),
                 _ => return,
@@ -722,7 +746,7 @@ impl Fenetre {
                 .px_3()
                 .py(px(5.0))
                 .rounded(px(8.0))
-                .bg(theme::contenu())
+                .bg(theme::contenu(self.verre.present()))
                 .border_1()
                 .border_color(theme::lumiere())
                 .child(self.saisie.clone())
@@ -1073,7 +1097,8 @@ impl Fenetre {
     }
 
     /// L'image de Windows, ou notre dessin en attendant. Les dossiers gardent le nôtre.
-    fn icone(&mut self, e: &Entree, k: f32, window: &Window) -> Div {
+    fn icone(&mut self, e: &Entree, cote: f32, window: &Window) -> Div {
+        let k = cote / 20.0;
         let lieu = self.o.lieux.actuel();
         // Un téléphone, une machine du réseau : leur icône dit ce que c'est.
         let carrefour = match lieu {
@@ -1085,8 +1110,7 @@ impl Fenetre {
         if e.est_dossier() && !appareil {
             return theme::dossier(k);
         }
-        let grande = k > 1.0;
-        let cote = if grande { 52.0 } else { 20.0 };
+        let grande = cote > 20.0;
         let pixels = (cote * window.scale_factor()).round().clamp(16.0, 512.0) as u16;
         let chemin = chemin(lieu, e);
         match icones::image(&mut self.icones, e, chemin, pixels, grande, appareil) {
@@ -1105,8 +1129,8 @@ impl Fenetre {
         window: &Window,
         cx: &mut Context<'_, Self>,
     ) -> Stateful<Div> {
-        let grande = self.o.affichage == Affichage::Icones;
-        let icone = self.icone(e, if grande { 2.6 } else { 1.0 }, window);
+        let cote = self.o.affichage.cote();
+        let icone = self.icone(e, cote, window);
         let nom = e.nom.to_string();
         let d = self
             .element(id, e, cx)
@@ -1125,7 +1149,7 @@ impl Fenetre {
             .gap_2()
             .child(
                 div()
-                    .h(px(52.0))
+                    .h(px(cote))
                     .flex_none()
                     .flex()
                     .items_center()
@@ -1151,7 +1175,7 @@ impl Fenetre {
         window: &Window,
         cx: &mut Context<'_, Self>,
     ) -> Stateful<Div> {
-        let icone = self.icone(e, 1.0, window);
+        let icone = self.icone(e, 20.0, window);
         let valeurs = (!self.extra.colonnes().is_empty())
             .then(|| chemin(self.o.lieux.actuel(), e))
             .and_then(|p| colonnes::valeurs(&mut self.proprietes, self.extra, e, p));
@@ -1283,6 +1307,12 @@ impl Fenetre {
             ("details", "\u{e8fd}", "Détails", Affichage::Details),
             ("en-liste", "\u{ea37}", "Liste", Affichage::Liste),
             ("icones", "\u{e80a}", "Icônes", Affichage::Icones),
+            (
+                "vignettes",
+                "\u{e91b}",
+                "Grandes miniatures",
+                Affichage::Vignettes,
+            ),
         ];
         let ici = self.o.affichage;
         div().flex().gap_1().children(vues.map(|(id, g, nom, a)| {
@@ -1492,6 +1522,7 @@ impl Render for Fenetre {
             .flex()
             .flex_col()
             .bg(theme::fond())
+            .relative()
             .font_family(theme::TEXTE)
             .text_size(px(13.0))
             .text_color(theme::clair())
@@ -1528,6 +1559,7 @@ impl Render for Fenetre {
                     }
                 }),
             )
+            .children(self.verre.dessin(window))
             .child(self.entete(window, cx))
             .child(
                 div()
@@ -1544,7 +1576,7 @@ impl Render for Fenetre {
                             .flex()
                             .flex_col()
                             .rounded(px(14.0))
-                            .bg(theme::contenu())
+                            .bg(theme::contenu(self.verre.present()))
                             .px_2()
                             .children(self.barre_d_onglets(cx))
                             .child(
