@@ -33,10 +33,10 @@ fn selon(nuit: u32, aube: u32) -> Rgba {
     rgba(if AUBE.get() { aube } else { nuit })
 }
 
-/// Voile sous la liste. Celui du verre suit la direction artistique : 34 %.
+/// Voile sous la liste, léger : la teinte du verre suffit presque à lire.
 pub(crate) fn contenu(verre: bool) -> Rgba {
     if verre {
-        selon(0x00_00_00_57, 0xff_ff_ff_57)
+        selon(0x00_00_00_24, 0xff_ff_ff_24)
     } else {
         rgba(0x04_06_12_8c)
     }
@@ -49,7 +49,7 @@ pub(crate) fn clair() -> Rgba {
 
 /// Texte secondaire.
 pub(crate) fn doux() -> Rgba {
-    selon(0xa9_b4_d0_ff, 0x42_3a_4e_ff)
+    selon(0xcd_d6_ec_ff, 0x36_30_3e_ff)
 }
 
 pub(crate) fn lumiere() -> Rgba {

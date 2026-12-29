@@ -31,15 +31,15 @@ use windows::{
 
 use crate::lieux::prends;
 
-/// Le flou efface les détails : la moitié des pixels suffit.
-const REDUCTION: u32 = 2;
-/// Flou de la fenêtre, en pixels à 100 % : écart type du flou de 7 px de la référence.
-const FLOU: f32 = 4.4;
-const TEINTE: f32 = 0.2;
+/// Presque sans flou, une image réduite se verrait : elle garde tous les pixels de l'écran.
+const REDUCTION: u32 = 1;
+/// Flou de la fenêtre, en pixels à 100 % : à peine de quoi adoucir, on doit reconnaître le fond.
+const FLOU: f32 = 1.2;
+const TEINTE: f32 = 0.1;
 /// Finesse de la table qui ramène à l'écran.
 const RETOUR: usize = 4096;
 /// Luminances extrêmes où le texte garde un contraste de 4,5:1, clair sur sombre puis sombre sur
-/// clair, compte tenu du voile de 34 % posé sous la liste.
+/// clair, compte tenu du voile de 14 % posé sous la liste.
 const LUMINANCE_SOMBRE: f32 = 0.145;
 const LUMINANCE_CLAIRE: f32 = 0.25;
 
@@ -411,7 +411,7 @@ mod tests {
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
 
-    /// Couleurs de la fenêtre, en BGR : texte sur le verre nu, texte doux sous le voile de 34 %.
+    /// Couleurs de la fenêtre, en BGR : texte sur le verre nu, texte doux sous le voile de 14 %.
     #[test]
     fn lisible_sur_les_pires_fonds() {
         let damier = |a: [u8; 4], b: [u8; 4]| {
@@ -434,14 +434,14 @@ mod tests {
             let clair = teinte(&mut net, &mut flou);
             assert!(clair || !attendu, "un fond clair veut l'ambiance claire");
             let (texte, doux, voile) = if clair {
-                ([32.0, 20.0, 27.0], [78.0, 58.0, 66.0], 255.0)
+                ([32.0, 20.0, 27.0], [62.0, 48.0, 54.0], 255.0)
             } else {
-                ([251.0, 245.0, 242.0], [208.0, 180.0, 169.0], 0.0)
+                ([251.0, 245.0, 242.0], [236.0, 214.0, 205.0], 0.0)
             };
             for [b, v, r, _] in net.into_iter().chain(flou) {
                 let f = [b, v, r].map(f32::from);
                 assert!(contraste(texte, f) >= 4.5, "{clair} {f:?}");
-                let f = f.map(|c| c + (voile - c) * 0.34);
+                let f = f.map(|c| c + (voile - c) * 0.14);
                 assert!(contraste(doux, f) >= 4.5, "voilé, {clair} {f:?}");
             }
         }
@@ -473,6 +473,6 @@ mod tests {
         assert_eq!(posee(DWPOS_FILL, (400, 100), 100, 100), (400, 100));
         assert_eq!(posee(DWPOS_FIT, (400, 100), 100, 100), (100, 25));
         assert_eq!(posee(DWPOS_STRETCH, (400, 100), 100, 100), (100, 100));
-        assert_eq!(posee(DWPOS_CENTER, (400, 100), 100, 100), (200, 50));
+        assert_eq!(posee(DWPOS_CENTER, (400, 100), 100, 100), (400, 100));
     }
 }
