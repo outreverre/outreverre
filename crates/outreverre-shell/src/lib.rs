@@ -10,6 +10,7 @@ mod lecture;
 pub mod lieux;
 pub mod service;
 pub mod texte;
+mod valeurs;
 
 pub use dossier::{Dossier, Etat, Source, Vue};
 pub use lieux::{Lieu, Virtuel};

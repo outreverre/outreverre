@@ -73,7 +73,11 @@ Fenêtre de 1060 x 660 à 100 %, sur secteur.
 
 Les trois vues, la réduction puis le retour, une fenêtre à cheval sur deux écrans de même échelle, et le repli après une panne provoquée.
 
+### Confirmé par le mainteneur
+
+- Entre deux écrans d'échelles différentes, l'image reste calée sur ce qui est derrière.
+- Le volet de gauche se lit bien tel quel : il reste net.
+
 ### Reste à vérifier
 
-- Deux écrans d'échelles différentes, et la consommation réelle sur batterie.
-- Hors de la liste, le volet de gauche et le bandeau restent nets : un texte situé juste derrière y gêne la lecture.
+- La consommation réelle sur batterie.

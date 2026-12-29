@@ -2,10 +2,10 @@
 
 use std::{
     io,
-    os::windows::io::AsRawHandle,
+    os::windows::{io::AsRawHandle, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
-    sync::mpsc,
+    sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
 
@@ -19,6 +19,7 @@ use windows::{
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
             SetInformationJobObject,
         },
+        System::Threading::BELOW_NORMAL_PRIORITY_CLASS,
     },
     core::{Error, HRESULT, PCWSTR},
 };
@@ -52,10 +53,17 @@ impl<T: Send + 'static> Hote<T> {
     pub(crate) fn lance(
         programme: &Path,
         mode: Option<&str>,
-        lit: fn(&mut ChildStdout) -> io::Result<T>,
+        mut lit: impl FnMut(&mut ChildStdout) -> io::Result<T> + Send + 'static,
+        previens: impl Fn() + Send + 'static,
     ) -> io::Result<Self> {
         let mut enfant = Command::new(programme)
             .args(mode)
+            // Lire des milliers de fichiers ne doit jamais ralentir une fenêtre.
+            .creation_flags(if mode == Some("cles") {
+                BELOW_NORMAL_PRIORITY_CLASS.0
+            } else {
+                0
+            })
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -72,7 +80,11 @@ impl<T: Send + 'static> Hote<T> {
             loop {
                 let i = lit(&mut sortie);
                 let fin = i.is_err();
-                if envoi.send(i).is_err() || fin {
+                if envoi.send(i).is_err() {
+                    return;
+                }
+                previens();
+                if fin {
                     return;
                 }
             }
@@ -110,9 +122,12 @@ fn enferme(enfant: &Child) -> io::Result<Poignee> {
     }
 }
 
-/// Lecture d'un lieu du Shell, lot par lot, dans un hôte à elle.
+/// Lecture d'un lieu du Shell, lot par lot, dans un hôte à elle. Une fois le lieu lu, l'hôte
+/// reste et signale ses changements.
 pub(crate) struct Catalogue {
     hote: Hote<Lecture>,
+    /// Signalé à chaque message.
+    pub(crate) evenement: Arc<Poignee>,
     dernier: Instant,
     /// Deux photos d'un téléphone peuvent porter le même nom : la liste, elle, les distingue.
     noms: std::collections::HashSet<Box<str>>,
@@ -120,12 +135,18 @@ pub(crate) struct Catalogue {
 
 impl Catalogue {
     fn lance(programme: &Path, mode: &str, adresse: &str) -> Result<Self, String> {
-        let mut hote = Hote::lance(programme, Some(mode), Lecture::lit)
-            .map_err(|e| explique(&Error::from(e)))?;
+        let evenement = Arc::new(Poignee::evenement(false).map_err(|e| explique(&e))?);
+        let signal = Arc::clone(&evenement);
+        // La fin du tuyau réveille aussi : le message d'erreur part juste après.
+        let mut hote = Hote::lance(programme, Some(mode), Lecture::lit, move || {
+            signal.signale();
+        })
+        .map_err(|e| explique(&Error::from(e)))?;
         // Un hôte déjà mort se verra à la lecture.
         let _ = ecrit_texte(&mut hote.entree, adresse);
         Ok(Self {
             hote,
+            evenement,
             dernier: Instant::now(),
             noms: std::collections::HashSet::new(),
         })
@@ -143,6 +164,7 @@ impl Catalogue {
                 Ok(Some(v))
             }
             Ok(Ok(Lecture::Fin)) => Ok(None),
+            Ok(Ok(Lecture::Change)) => Ok(Some(Vec::new())),
             Ok(Ok(Lecture::Erreur(c))) => Err(explique(&Error::from_hresult(HRESULT(c)))),
             Err(mpsc::RecvTimeoutError::Timeout) if self.dernier.elapsed() < PATIENCE => {
                 Ok(Some(Vec::new()))
@@ -150,6 +172,19 @@ impl Catalogue {
             Err(mpsc::RecvTimeoutError::Timeout) => Err("Ce lieu ne répond pas.".into()),
             Ok(Err(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => {
                 Err("Le programme qui lit ce lieu s'est arrêté.".into())
+            }
+        }
+    }
+
+    /// Après la lecture : ce lieu a-t-il changé ? Une erreur si l'hôte ne le dira plus.
+    pub(crate) fn change(&self) -> Result<bool, ()> {
+        let mut change = false;
+        loop {
+            match self.hote.messages.try_recv() {
+                Ok(Ok(Lecture::Change)) => change = true,
+                Ok(Ok(_)) => {}
+                Err(mpsc::TryRecvError::Empty) => return Ok(change),
+                Ok(Err(_)) | Err(mpsc::TryRecvError::Disconnected) => return Err(()),
             }
         }
     }
@@ -219,9 +254,22 @@ pub(crate) fn resout(programme: &Path, adresse: &str) -> Result<Vec<Element>, St
 /// # Errors
 /// Le message de Windows.
 pub fn ouvre(programme: &Path, adresse: &str) -> Result<(), String> {
+    ordonne(programme, "ouvre", adresse)
+}
+
+/// Épingle un dossier à l'accès rapide de Windows, ou l'en retire.
+///
+/// # Errors
+/// Le message de Windows.
+pub fn epingle(programme: &Path, dossier: &Path, oui: bool) -> Result<(), String> {
+    let mode = if oui { "epingle" } else { "detache" };
+    ordonne(programme, mode, &dossier.to_string_lossy())
+}
+
+fn ordonne(programme: &Path, mode: &str, adresse: &str) -> Result<(), String> {
     // Hors du groupe de processus : l'application ouverte doit survivre à la fenêtre.
     let fin = Command::new(programme)
-        .args(["ouvre", adresse])
+        .args([mode, adresse])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -230,7 +278,7 @@ pub fn ouvre(programme: &Path, adresse: &str) -> Result<(), String> {
     match fin.code() {
         Some(0) => Ok(()),
         Some(c) => Err(explique(&Error::from_hresult(HRESULT(c)))),
-        None => Err("Le programme qui ouvre ce fichier s'est arrêté.".into()),
+        None => Err("Le programme qui parle à Windows s'est arrêté.".into()),
     }
 }
 
@@ -246,7 +294,7 @@ pub fn epingles(programme: &Path) -> Result<Vec<Entree>, String> {
 /// en est déjà la signature.
 #[must_use]
 pub fn fond(programme: &Path, d: &DemandeFond) -> Option<Fond> {
-    let mut h = Hote::lance(programme, Some("fond"), Fond::lit).ok()?;
+    let mut h = Hote::lance(programme, Some("fond"), Fond::lit, || ()).ok()?;
     d.ecrit(&mut h.entree).ok()?;
     h.messages.recv_timeout(PATIENCE).ok()?.ok()
 }

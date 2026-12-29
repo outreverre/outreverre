@@ -14,6 +14,8 @@ mod images;
 mod lieux;
 #[cfg(windows)]
 mod proprietes;
+#[cfg(windows)]
+mod veille;
 
 #[cfg(windows)]
 fn main() {
@@ -37,10 +39,16 @@ fn main() {
         Some("liste") => lieux::liste(entree, sortie),
         Some("epingles") => lieux::epingles(sortie),
         Some("fond") => fond::prepare(entree, sortie),
-        Some("proprietes") => proprietes::sert(entree, sortie),
+        Some("proprietes") => proprietes::sert(entree, sortie, proprietes::affiche),
+        Some("cles") => proprietes::sert(entree, sortie, proprietes::brute),
         Some("resout") => lieux::resout(entree, sortie),
-        Some("ouvre") => {
-            let r = lieux::ouvre(&arguments.next().unwrap_or_default());
+        Some(ordre @ ("ouvre" | "epingle" | "detache")) => {
+            let adresse = arguments.next().unwrap_or_default();
+            let r = match ordre {
+                "epingle" => lieux::epingle(&adresse, true),
+                "detache" => lieux::epingle(&adresse, false),
+                _ => lieux::ouvre(&adresse),
+            };
             std::process::exit(r.err().map_or(0, |e| e.code().0));
         }
         _ => images::sert(entree, sortie),

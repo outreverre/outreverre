@@ -19,6 +19,6 @@
 
 ## Ce qui manque
 
-- Groupes dans les vues liste et icônes, et repli d'un groupe.
+- Repli d'un groupe. Les autres vues ont leurs groupes depuis l'ADR 0014.
 - Un groupe « Aujourd'hui » ne change pas à minuit : il faut un changement dans le dossier, ou `F5`.
 - Le tri par type suit l'extension, pas le nom affiché.

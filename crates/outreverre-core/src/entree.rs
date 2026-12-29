@@ -5,6 +5,8 @@ use std::cmp::Ordering;
 const CACHE: u32 = 0x2;
 const SYSTEME: u32 = 0x4;
 const DOSSIER: u32 = 0x10;
+/// Hors ligne, à rappeler à l'ouverture, à rappeler à la lecture.
+const EN_LIGNE: u32 = 0x1000 | 0x4_0000 | 0x40_0000;
 
 /// Où est un élément que le nom de son dossier ne suffit pas à retrouver.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +44,12 @@ impl Entree {
     #[must_use]
     pub fn est_cache(&self) -> bool {
         self.attributs & (CACHE | SYSTEME) != 0
+    }
+
+    /// Présent en ligne seulement : le lire le téléchargerait.
+    #[must_use]
+    pub fn est_en_ligne(&self) -> bool {
+        self.attributs & EN_LIGNE != 0
     }
 
     /// Extension sans le point. Rien pour un dossier, ni pour un nom comme `.gitignore`.
@@ -88,6 +96,40 @@ pub fn cle_simple(nom: &str) -> Box<[u8]> {
     cle.into()
 }
 
+/// Une propriété rangée dans le fichier lui-même, qui coûte une lecture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Propriete {
+    PriseLe,
+    Dimensions,
+    Artiste,
+    Album,
+    Duree,
+    Hauteur,
+}
+
+impl Propriete {
+    /// Nom chez Windows.
+    #[must_use]
+    pub const fn nom(self) -> &'static str {
+        match self {
+            Self::PriseLe => "System.Photo.DateTaken",
+            Self::Dimensions => "System.Image.Dimensions",
+            Self::Artiste => "System.Music.DisplayArtist",
+            Self::Album => "System.Music.AlbumTitle",
+            Self::Duree => "System.Media.Duration",
+            Self::Hauteur => "System.Video.FrameHeight",
+        }
+    }
+}
+
+/// Une propriété lue : un nombre en décimal, ou un texte. Vide si le fichier n'en a pas.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Valeur {
+    pub texte: Box<str>,
+    /// Clé de tri de `texte`.
+    pub cle: Box<[u8]>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Cle {
     #[default]
@@ -95,6 +137,8 @@ pub enum Cle {
     Modifie,
     Type,
     Taille,
+    /// Lue dans le fichier par Windows. Voir [`crate::Modele::manquantes`].
+    Propriete(Propriete),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -116,6 +160,18 @@ impl Tri {
     /// Les dossiers restent en tête dans les deux sens, et le nom départage dans le sens choisi.
     #[must_use]
     pub fn compare(self, a: &Entree, b: &Entree) -> Ordering {
+        self.compare_avec((a, None), (b, None))
+    }
+
+    /// Le même ordre, avec les propriétés lues. Un fichier qui n'en a pas reste derrière les
+    /// autres dans les deux sens.
+    #[must_use]
+    pub fn compare_avec(
+        self,
+        (a, va): (&Entree, Option<&Valeur>),
+        (b, vb): (&Entree, Option<&Valeur>),
+    ) -> Ordering {
+        let presente = |v: Option<&Valeur>| v.is_some_and(|v| !v.cle.is_empty());
         let noms = || {
             a.cle
                 .cmp(&b.cle)
@@ -126,6 +182,7 @@ impl Tri {
             Cle::Nom => noms(),
             Cle::Modifie => a.modifie.cmp(&b.modifie).then_with(noms),
             Cle::Taille => a.taille.cmp(&b.taille).then_with(noms),
+            Cle::Propriete(_) => va.map(|v| &v.cle).cmp(&vb.map(|v| &v.cle)).then_with(noms),
             Cle::Type => {
                 let (x, y) = (a.extension(), b.extension());
                 x.bytes()
@@ -138,7 +195,10 @@ impl Tri {
             Sens::Croissant => ordre,
             Sens::Decroissant => ordre.reverse(),
         };
-        b.est_dossier().cmp(&a.est_dossier()).then(ordre)
+        b.est_dossier()
+            .cmp(&a.est_dossier())
+            .then_with(|| presente(vb).cmp(&presente(va)))
+            .then(ordre)
     }
 }
 
@@ -176,7 +236,13 @@ pub(crate) mod tests {
 
     pub(crate) fn tri() -> impl Strategy<Value = Tri> {
         (
-            prop::sample::select(vec![Cle::Nom, Cle::Modifie, Cle::Type, Cle::Taille]),
+            prop::sample::select(vec![
+                Cle::Nom,
+                Cle::Modifie,
+                Cle::Type,
+                Cle::Taille,
+                Cle::Propriete(Propriete::Artiste),
+            ]),
             prop::sample::select(vec![Sens::Croissant, Sens::Decroissant]),
         )
             .prop_map(|(cle, sens)| Tri { cle, sens })

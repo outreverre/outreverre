@@ -10,9 +10,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use outreverre_core::{Adresse, Tri};
+use outreverre_core::{Adresse, Cle, Propriete, Sens, Tri};
 use outreverre_shell::{
-    Dossier, Etat, Lieu, Source,
+    Dossier, Etat, Lieu, Source, Vue,
     hote::{contenu, ouvre},
     lieux::{self, Cible},
 };
@@ -151,15 +151,9 @@ fn un_lieu_qui_plante_ou_se_fige_ne_retient_rien() {
     assert!(depart.elapsed() < Duration::from_secs(2));
 }
 
-#[test]
-fn proprietes_d_un_son() {
-    use outreverre_ipc::DemandeProprietes;
-    use outreverre_shell::service::Service;
-
-    // Deux secondes de silence, avec un artiste dans ses étiquettes.
-    let b = Bac::new("son");
-    let wav = b.0.join("silence.wav");
-    let (cadence, n) = (8000_u32, 16_000_u32);
+/// Écrit quelques secondes de silence.
+fn silence(wav: &Path, secondes: u32) {
+    let (cadence, n) = (8000_u32, 8000 * secondes);
     let mut t = b"RIFF".to_vec();
     t.extend((36 + n).to_le_bytes());
     t.extend(b"WAVEfmt ");
@@ -171,7 +165,104 @@ fn proprietes_d_un_son() {
     t.extend(b"data");
     t.extend(n.to_le_bytes());
     t.resize(t.len() + n as usize, 128);
-    std::fs::write(&wav, t).unwrap();
+    std::fs::write(wav, t).unwrap();
+}
+
+type Voulu<'a> = &'a dyn Fn(&Vue, &[&str]) -> bool;
+
+fn suit(source: Source, tri: Tri) -> (Dossier, impl Fn(Voulu<'_>)) {
+    let (tx, rx) = channel::<Vue>();
+    let d = Dossier::ouvre(source, tri, false, move |v| {
+        let _ = tx.send(v);
+    });
+    (d.unwrap(), move |f| {
+        loop {
+            let v = rx.recv_timeout(Duration::from_secs(20)).unwrap();
+            let noms: Vec<_> = (0..v.liste.len())
+                .map(|i| &*v.liste.entree(i).unwrap().nom)
+                .collect();
+            eprintln!("{:?}, {} à lire : {noms:?}", v.etat, v.a_lire);
+            if f(&v, &noms) {
+                return;
+            }
+        }
+    })
+}
+
+#[test]
+fn tri_par_duree() {
+    let b = Bac::new("durees");
+    for (nom, s) in [("a.wav", 10), ("b.wav", 2), ("c.wav", 3)] {
+        silence(&b.0.join(nom), s);
+    }
+    std::fs::write(b.0.join("0.txt"), "x").unwrap();
+    let source = Source::Disque {
+        chemin: b.0.clone(),
+        hote: hote().into(),
+    };
+    let tri = |sens| Tri {
+        cle: Cle::Propriete(Propriete::Duree),
+        sens,
+    };
+    let (d, attend) = suit(source, tri(Sens::Croissant));
+    attend(&|v, n| v.a_lire == 0 && n == ["b.wav", "c.wav", "a.wav", "0.txt"]);
+    d.trie(tri(Sens::Decroissant));
+    attend(&|v, n| v.a_lire == 0 && n == ["a.wav", "c.wav", "b.wav", "0.txt"]);
+    // Un fichier réécrit reprend sa place.
+    silence(&b.0.join("b.wav"), 5);
+    attend(&|v, n| v.a_lire == 0 && n == ["a.wav", "b.wav", "c.wav", "0.txt"]);
+}
+
+#[test]
+fn un_lieu_du_shell_se_suit() {
+    let b = Bac::new("suivi");
+    std::fs::write(b.0.join("un"), "x").unwrap();
+    let source = Source::Shell {
+        hote: hote().into(),
+        adresse: b.0.to_str().unwrap().into(),
+    };
+    let (_d, attend) = suit(source, Tri::default());
+    attend(&|v, n| v.etat == Etat::Pret && n == ["un"]);
+    std::fs::write(b.0.join("deux"), "x").unwrap();
+    attend(&|_, n| n == ["deux", "un"]);
+    std::fs::remove_file(b.0.join("un")).unwrap();
+    attend(&|_, n| n == ["deux"]);
+}
+
+#[test]
+fn une_archive_remplacee_se_relit() {
+    let b = Bac::new("rezip");
+    let zip = archive(&b);
+    let source = Source::Shell {
+        hote: hote().into(),
+        adresse: zip.to_str().unwrap().into(),
+    };
+    let (_d, attend) = suit(source, Tri::default());
+    attend(&|v, n| v.etat == Etat::Pret && n == ["Été", "lisez.txt"]);
+    let tar = format!(
+        "{}\\System32\\tar.exe",
+        std::env::var("SystemRoot").unwrap()
+    );
+    let fait = Command::new(tar)
+        .args(["-a", "-c", "-f"])
+        .arg(&zip)
+        .arg("-C")
+        .arg(b.0.join("src"))
+        .arg("lisez.txt")
+        .status()
+        .unwrap();
+    assert!(fait.success());
+    attend(&|_, n| n == ["lisez.txt"]);
+}
+
+#[test]
+fn proprietes_d_un_son() {
+    use outreverre_ipc::DemandeProprietes;
+    use outreverre_shell::service::Service;
+
+    let b = Bac::new("son");
+    let wav = b.0.join("silence.wav");
+    silence(&wav, 2);
 
     let (tx, rx) = channel();
     let s = Service::new(hote().into(), Duration::from_secs(10), move |c: u8, r| {

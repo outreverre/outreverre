@@ -3,8 +3,8 @@
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use async_channel::Sender;
-use gpui::{ScrollStrategy, UniformListScrollHandle};
-use outreverre_core::{Adresse, Entree, Groupes, Historique, Modele, Selection, Tri};
+use gpui::{ScrollStrategy, UniformListScrollHandle, point, px};
+use outreverre_core::{Adresse, Cle as CleDeTri, Entree, Historique, Modele, Plan, Selection, Tri};
 use outreverre_shell::{
     Dossier, Etat, Lieu, Source, Vue, hote,
     lieux::{self, Cible, Disque},
@@ -26,7 +26,7 @@ pub(crate) enum Nouvelle {
     Disques(Vec<Disque>),
     Appareils(Vec<Entree>),
     /// Dossiers du volet de gauche.
-    Acces(Vec<(String, PathBuf)>),
+    Acces(Vec<Acces>),
     Cible(u64, Result<Cible, String>),
     Echec(u64, String),
     Icone(Cle, Recue),
@@ -39,24 +39,49 @@ pub(crate) enum Nouvelle {
     Types(Vec<(String, Option<String>)>),
 }
 
+/// Un dossier du volet de gauche.
+pub(crate) struct Acces {
+    pub(crate) nom: String,
+    pub(crate) chemin: PathBuf,
+    pub(crate) epingle: bool,
+}
+
 /// Ce que contient Ce PC.
 #[derive(Default)]
 pub(crate) struct Poste {
+    /// Suit ce qu'on branche et débranche, tant qu'un onglet montre Ce PC.
+    pub(crate) veille: Option<Dossier>,
     pub(crate) disques: Vec<Disque>,
     /// Téléphones, appareils photo : ce que le Shell y ajoute.
     pub(crate) appareils: Vec<Entree>,
 }
 
-/// Les disques d'abord, les appareils quand le Shell a répondu.
-pub(crate) fn lit_ce_pc(envoi: &Sender<Nouvelle>) {
+/// Les disques, sans attendre le Shell.
+pub(crate) fn lit_les_disques(envoi: &Sender<Nouvelle>) {
     ailleurs(envoi, || Some(Nouvelle::Disques(lieux::disques())));
-    ailleurs(envoi, || {
-        let v = hote::contenu(&hote::programme(), lieux::CE_PC).ok()?;
-        let appareil = |e: &Entree| matches!(e.adresse, Some(Adresse::Shell(_)));
-        Some(Nouvelle::Appareils(
-            v.into_iter().filter(appareil).collect(),
-        ))
-    });
+}
+
+/// Lit les appareils, puis les relit avec les disques à chaque changement.
+pub(crate) fn veille_sur_ce_pc(envoi: &Sender<Nouvelle>) -> Option<Dossier> {
+    let source = Source::Shell {
+        hote: hote::programme(),
+        adresse: lieux::CE_PC.into(),
+    };
+    let envoi = envoi.clone();
+    Dossier::ouvre(source, Tri::default(), true, move |v| {
+        // Une panne de l'hôte n'efface pas ce qui est connu.
+        if !matches!(v.etat, Etat::Pret | Etat::NonSuivi) {
+            return;
+        }
+        let appareils = (0..v.liste.len())
+            .filter_map(|r| v.liste.entree(r))
+            .filter(|e| matches!(e.adresse, Some(Adresse::Shell(_))))
+            .map(|e| (**e).clone())
+            .collect();
+        let _ = envoi.send_blocking(Nouvelle::Appareils(appareils));
+        let _ = envoi.send_blocking(Nouvelle::Disques(lieux::disques()));
+    })
+    .ok()
 }
 
 /// Lance un travail qui peut durer, hors du fil d'interface.
@@ -88,7 +113,16 @@ impl Affichage {
             Self::Details => (f32::INFINITY, 32.0),
             Self::Liste => (230.0, 32.0),
             Self::Icones => (118.0, 112.0),
-            Self::Vignettes => (166.0, 188.0),
+            Self::Vignettes => (166.0, 186.0),
+        }
+    }
+
+    /// Lignes qu'occupe une rangée quand des titres, moins hauts, s'intercalent.
+    fn tranches(self) -> usize {
+        match self {
+            Self::Details | Self::Liste => 1,
+            Self::Icones => 4,
+            Self::Vignettes => 6,
         }
     }
 
@@ -108,7 +142,7 @@ pub(crate) struct Souvenir {
     pub(crate) lieu: Lieu,
     pub(crate) tri: Tri,
     pub(crate) affichage: Affichage,
-    /// La liste est coupée en groupes, en vue détails.
+    /// La liste est coupée en groupes.
     pub(crate) groupe: bool,
 }
 
@@ -137,10 +171,12 @@ pub(crate) struct Onglet {
     pub(crate) caches: bool,
     pub(crate) filtre: String,
     pub(crate) affichage: Affichage,
-    /// La liste est coupée en groupes, en vue détails.
+    /// La liste est coupée en groupes.
     pub(crate) groupe: bool,
-    /// Cases par rangée, tenu à jour par le dessin.
-    pub(crate) colonnes: usize,
+    /// Le tri vient d'un autre dossier : celui-ci n'a peut-être pas cette propriété.
+    tri_a_verifier: bool,
+    /// Où tombe chaque élément. Le dessin le tient à jour.
+    pub(crate) plan: Arc<Plan>,
     pub(crate) defilement: UniformListScrollHandle,
     pub(crate) frappe: (String, Option<Instant>),
     pub(crate) message: Option<String>,
@@ -154,11 +190,7 @@ impl Onglet {
             lieux: Historique::new(s.lieu),
             ouverture: 0,
             dossier: None,
-            vue: Vue {
-                liste: Arc::default(),
-                groupes: Arc::default(),
-                etat: Etat::EnCours,
-            },
+            vue: vue_vide(),
             genre: Genre::default(),
             selection: Selection::default(),
             attendu: None,
@@ -167,7 +199,8 @@ impl Onglet {
             filtre: String::new(),
             affichage: s.affichage,
             groupe: s.groupe,
-            colonnes: 1,
+            tri_a_verifier: true,
+            plan: Arc::default(),
             defilement: UniformListScrollHandle::new(),
             frappe: (String::new(), None),
             message: None,
@@ -184,24 +217,57 @@ impl Onglet {
         }
     }
 
-    /// Les groupes montrés : la vue détails est la seule à en avoir.
-    pub(crate) fn groupes(&self) -> Option<&Arc<Groupes>> {
-        let g = &self.vue.groupes;
-        (self.affichage == Affichage::Details && g.titres() > 0).then_some(g)
+    fn tranches(&self) -> usize {
+        if self.vue.groupes.titres() > 0 {
+            self.affichage.tranches()
+        } else {
+            1
+        }
     }
 
-    pub(crate) fn rangees(&self) -> usize {
-        let titres = self.groupes().map_or(0, |g| g.titres());
-        self.vue.liste.len().div_ceil(self.colonnes) + titres
+    fn planifie(&mut self, colonnes: usize) {
+        let groupes = Arc::clone(&self.vue.groupes);
+        let n = self.vue.liste.len();
+        self.plan = Arc::new(Plan::new(groupes, n, colonnes, self.tranches()));
+    }
+
+    /// Suit la largeur de la fenêtre et la vue choisie, en gardant l'élément actif à l'écran.
+    pub(crate) fn ajuste(&mut self, colonnes: usize) {
+        if self.plan.forme() != (colonnes, self.tranches()) {
+            self.planifie(colonnes);
+            self.defile_a(self.rang_actif().unwrap_or(0), ScrollStrategy::Center);
+        }
+    }
+
+    /// Hauteur d'une ligne du plan.
+    pub(crate) fn hauteur(&self) -> f32 {
+        self.affichage.case().1 / self.plan.forme().1.max(1) as f32
     }
 
     pub(crate) fn defile_a(&self, rang: usize, comment: ScrollStrategy) {
-        let ligne = match self.groupes() {
-            // Le premier élément amène son titre avec lui.
-            Some(g) if rang > 0 => g.ligne(rang),
-            _ => rang / self.colonnes,
+        // Le premier élément amène son titre avec lui.
+        let ligne = if rang > 0 { self.plan.ligne(rang) } else { 0 };
+        let tranches = self.plan.forme().1;
+        let mut etat = self.defilement.0.borrow_mut();
+        let vue = etat.base_handle.bounds().size.height;
+        if tranches < 2 || vue <= px(0.0) {
+            drop(etat);
+            return self.defilement.scroll_to_item(ligne, comment);
+        }
+        // La liste de GPUI ne sait montrer qu'une ligne : ici la rangée en compte plusieurs.
+        let h = px(self.hauteur());
+        let haut = h * ligne as f32;
+        let bas = h * (self.plan.ligne(rang) + tranches) as f32;
+        let ici = etat.base_handle.offset();
+        let y = match comment {
+            ScrollStrategy::Center => (haut + bas - vue) / 2.0,
+            ScrollStrategy::Nearest => (-ici.y).max(bas - vue).min(haut),
+            _ => haut,
         };
-        self.defilement.scroll_to_item(ligne, comment);
+        let fin = (h * self.plan.lignes() as f32 - vue).max(px(0.0));
+        etat.deferred_scroll_to_item = None;
+        etat.base_handle
+            .set_offset(point(ici.x, -y.clamp(px(0.0), fin)));
     }
 
     pub(crate) fn rang_actif(&self) -> Option<usize> {
@@ -214,6 +280,16 @@ impl Onglet {
         self.selection.suit(&self.vue.liste, &v.liste);
         self.genre = Genre::devine(&v.liste);
         let ancienne = std::mem::replace(&mut self.vue, v);
+        self.planifie(self.plan.forme().0);
+        if self.vue.etat != Etat::EnCours && std::mem::take(&mut self.tri_a_verifier) {
+            let connue = |p| self.genre.colonnes().iter().any(|c| c.2 == p);
+            if matches!(self.tri.cle, CleDeTri::Propriete(p) if !connue(p)) {
+                self.tri = Tri::default();
+                if let Some(d) = &self.dossier {
+                    d.trie(self.tri);
+                }
+            }
+        }
         if ancienne.liste.len() > LOURDE {
             // Rendre la mémoire de 100 000 éléments prend plusieurs millisecondes.
             std::thread::spawn(move || drop(ancienne));
@@ -252,8 +328,8 @@ impl Onglet {
         }
         self.recoit(Vue {
             liste: Arc::new(m.liste()),
-            groupes: Arc::default(),
             etat: Etat::Pret,
+            ..vue_vide()
         });
     }
 
@@ -266,18 +342,16 @@ impl Onglet {
         self.filtre.clear();
         self.message = None;
         self.frappe.0.clear();
-        self.vue = Vue {
-            liste: Arc::default(),
-            groupes: Arc::default(),
-            etat: Etat::EnCours,
-        };
+        self.vue = vue_vide();
+        self.tri_a_verifier = true;
+        self.planifie(self.plan.forme().0);
         self.defilement.scroll_to_item(0, ScrollStrategy::Top);
         let source = match self.lieux.actuel() {
             Lieu::CePc => {
                 self.montre_ce_pc(poste);
-                return lit_ce_pc(envoi);
+                return lit_les_disques(envoi);
             }
-            Lieu::Dossier(p) => Source::Disque(p.clone()),
+            Lieu::Dossier(p) => p.clone().into(),
             Lieu::Virtuel(v) => Source::Shell {
                 hote: hote::programme(),
                 adresse: v.adresse.clone(),
@@ -299,23 +373,41 @@ impl Onglet {
     }
 }
 
+fn vue_vide() -> Vue {
+    Vue {
+        liste: Arc::default(),
+        groupes: Arc::default(),
+        etat: Etat::EnCours,
+        a_lire: 0,
+    }
+}
+
 /// Le dossier personnel, puis les épingles de l'Explorateur. Les dossiers habituels, s'il n'y en a
 /// aucune.
-pub(crate) fn lit_acces(envoi: &Sender<Nouvelle>) {
-    ailleurs(envoi, || {
-        let mut v = lieux::dossiers_personnels();
-        let epingles = hote::epingles(&hote::programme()).unwrap_or_default();
-        let epingles: Vec<_> = epingles
-            .into_iter()
-            .filter_map(|e| match e.adresse {
-                Some(Adresse::Disque(p)) => Some((e.nom.into(), PathBuf::from(&*p))),
-                _ => None,
-            })
-            .collect();
-        if !epingles.is_empty() {
-            v.truncate(1);
-            v.extend(epingles);
-        }
-        Some(Nouvelle::Acces(v))
-    });
+pub(crate) fn acces() -> Nouvelle {
+    let mut v: Vec<_> = lieux::dossiers_personnels()
+        .into_iter()
+        .map(|(nom, chemin)| Acces {
+            nom,
+            chemin,
+            epingle: false,
+        })
+        .collect();
+    let epingles = hote::epingles(&hote::programme()).unwrap_or_default();
+    let epingles: Vec<_> = epingles
+        .into_iter()
+        .filter_map(|e| match e.adresse {
+            Some(Adresse::Disque(p)) => Some(Acces {
+                nom: e.nom.into(),
+                chemin: PathBuf::from(&*p),
+                epingle: true,
+            }),
+            _ => None,
+        })
+        .collect();
+    if !epingles.is_empty() {
+        v.truncate(1);
+        v.extend(epingles);
+    }
+    Nouvelle::Acces(v)
 }

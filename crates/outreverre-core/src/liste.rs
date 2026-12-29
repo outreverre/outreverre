@@ -5,7 +5,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use crate::entree::{Entree, Tri};
+use crate::entree::{Cle, Entree, Tri, Valeur};
 
 /// Identité d'un élément, stable tant que son dossier reste ouvert, même après un renommage.
 pub type Id = u32;
@@ -74,6 +74,15 @@ pub enum Changement {
     Renomme(Box<str>, Entree),
 }
 
+/// La propriété qui sert au tri, pour un élément.
+#[derive(Debug, Clone, Default)]
+struct Place {
+    /// Date de modification du fichier quand la lecture a été demandée.
+    demandee: Option<i64>,
+    /// L'ancienne reste en attendant la nouvelle.
+    valeur: Option<Valeur>,
+}
+
 #[derive(Debug, Default)]
 pub struct Modele {
     /// Rangé par identité. Une place vide est un élément disparu.
@@ -81,6 +90,8 @@ pub struct Modele {
     par_nom: HashMap<Box<str>, Id>,
     /// Dernier ordre calculé, presque trié : le tri suivant en profite.
     ordre: Vec<Id>,
+    /// Rangé par identité, et plus court tant que rien n'est demandé.
+    valeurs: Vec<Place>,
     tri: Tri,
     filtre: String,
     caches: bool,
@@ -97,7 +108,44 @@ impl Modele {
     }
 
     pub fn trie(&mut self, tri: Tri) {
+        if self.tri.cle != tri.cle {
+            self.valeurs.clear();
+        }
         self.tri = tri;
+    }
+
+    /// Fichiers dont la propriété du tri reste à lire. Ils ne sont rendus qu'une fois.
+    pub fn manquantes(&mut self) -> Vec<(Id, Arc<Entree>)> {
+        if !matches!(self.tri.cle, Cle::Propriete(_)) {
+            return Vec::new();
+        }
+        self.valeurs.resize_with(self.entrees.len(), Place::default);
+        let mut v = Vec::new();
+        for &id in &self.ordre {
+            if let Some(Some(e)) = self.entrees.get(id as usize)
+                && !e.est_dossier()
+                && let Some(p) = self.valeurs.get_mut(id as usize)
+                && p.demandee != Some(e.modifie)
+            {
+                p.demandee = Some(e.modifie);
+                v.push((id, Arc::clone(e)));
+            }
+        }
+        v
+    }
+
+    /// Range une valeur lue, sauf si le fichier a changé depuis la demande.
+    pub fn recoit(&mut self, id: Id, modifie: i64, v: Valeur) {
+        if let Some(p) = self.valeurs.get_mut(id as usize)
+            && p.demandee == Some(modifie)
+        {
+            p.valeur = Some(v);
+        }
+    }
+
+    #[must_use]
+    pub fn valeur(&self, id: Id) -> Option<&Valeur> {
+        self.valeurs.get(id as usize)?.valeur.as_ref()
     }
 
     /// Ne garde que les noms qui contiennent `filtre`, casse ignorée.
@@ -175,9 +223,10 @@ impl Modele {
         let entrees = &self.entrees;
         let prends = |id: Id| entrees.get(id as usize).and_then(Option::as_ref);
         self.ordre.retain(|&id| prends(id).is_some());
-        let tri = self.tri;
+        let (tri, valeurs) = (self.tri, &self.valeurs);
+        let valeur = |id: Id| valeurs.get(id as usize)?.valeur.as_ref();
         self.ordre.sort_by(|&a, &b| match (prends(a), prends(b)) {
-            (Some(a), Some(b)) => tri.compare(a, b),
+            (Some(x), Some(y)) => tri.compare_avec((x, valeur(a)), (y, valeur(b))),
             (a, b) => a.is_some().cmp(&b.is_some()),
         });
         let mut rangs = vec![ABSENT; self.entrees.len()];
@@ -206,7 +255,10 @@ impl Modele {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::entree::tests::{entree, fichier, tri};
+    use crate::entree::{
+        Propriete, Sens,
+        tests::{entree, fichier, tri},
+    };
     use proptest::prelude::*;
     use std::collections::BTreeMap;
 
@@ -261,6 +313,56 @@ mod tests {
         assert_eq!(&*ou("a", 2), "alpha");
         assert_eq!(l.cherche("z", 0), None);
         assert_eq!(Liste::default().cherche("a", 0), None);
+    }
+
+    #[test]
+    fn tri_par_une_propriete_lue_en_retard() {
+        let tri = |sens| Tri {
+            cle: Cle::Propriete(Propriete::Duree),
+            sens,
+        };
+        let mut m = Modele::new(tri(Sens::Croissant), false);
+        for n in ["a", "b", "c", "d"] {
+            m.ajoute(fichier(n));
+        }
+        m.ajoute(Entree {
+            attributs: 0x10,
+            ..fichier("dossier")
+        });
+        assert_eq!(noms(&m.liste()), ["dossier", "a", "b", "c", "d"]);
+        let v = m.manquantes();
+        assert_eq!(v.len(), 4);
+        assert!(m.manquantes().is_empty());
+        let texte = |t: &str| Valeur {
+            texte: t.into(),
+            cle: t.as_bytes().into(),
+        };
+        for (id, e) in &v {
+            let t = match &*e.nom {
+                "a" => "3",
+                "b" => "1",
+                "c" => "",
+                _ => continue,
+            };
+            m.recoit(*id, 0, texte(t));
+        }
+        // Sans valeur, ou pas encore lu : derrière, dans les deux sens.
+        assert_eq!(noms(&m.liste())[..3], ["dossier", "b", "a"]);
+        m.trie(tri(Sens::Decroissant));
+        assert_eq!(noms(&m.liste())[..3], ["dossier", "a", "b"]);
+
+        // Un fichier modifié est relu, et une réponse périmée ne compte pas.
+        m.applique(Changement::Present(Entree {
+            modifie: 9,
+            ..fichier("b")
+        }));
+        let [(id, _)] = m.manquantes()[..] else {
+            panic!("une seule à relire")
+        };
+        m.recoit(id, 0, texte("7"));
+        assert_eq!(m.valeur(id), Some(&texte("1")));
+        m.recoit(id, 9, texte("7"));
+        assert_eq!(noms(&m.liste())[..3], ["dossier", "b", "a"]);
     }
 
     fn changement() -> impl Strategy<Value = Changement> {

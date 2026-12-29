@@ -19,7 +19,6 @@
 
 ## Ce qui manque
 
-- Trier par ces colonnes : il faudrait lire tous les fichiers, donc l'index.
 - Choisir ses colonnes, et les propriétés des documents.
 - Mesure sur un très grand dossier de photos. Colonnes des vidéos non comparées.
-- Épingler ou retirer depuis Outreverre, et suivre une épingle ajoutée pendant que la fenêtre est ouverte.
+- Suivre une épingle ajoutée pendant que la fenêtre est ouverte.

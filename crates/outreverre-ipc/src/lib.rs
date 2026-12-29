@@ -161,6 +161,8 @@ pub struct Element {
 pub enum Lecture {
     Lot(Vec<Element>),
     Fin,
+    /// Après la fin : ce lieu a changé, tout est à relire.
+    Change,
     /// Code `HRESULT` de Windows.
     Erreur(i32),
 }
@@ -172,6 +174,7 @@ impl Lecture {
         let mut t = Vec::new();
         match self {
             Self::Fin => t.push(0),
+            Self::Change => t.push(3),
             Self::Lot(v) => {
                 if v.len() > LOT_MAX {
                     return Err(faux("lot trop grand"));
@@ -201,6 +204,7 @@ impl Lecture {
     pub fn lit(r: &mut impl Read) -> io::Result<Self> {
         Ok(match lis(r)? {
             [0] => Self::Fin,
+            [3] => Self::Change,
             [1] => {
                 let n = u32::from_le_bytes(lis(r)?) as usize;
                 if n > LOT_MAX {

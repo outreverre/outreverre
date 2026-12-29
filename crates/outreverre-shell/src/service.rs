@@ -85,7 +85,7 @@ impl<T: Clone + PartialEq + Send + 'static, D: Demande> Service<T, D> {
             let mut actuel: Option<Hote<D::Reponse>> = None;
             while let Some((cle, d)) = suivante(&f) {
                 if actuel.is_none() {
-                    actuel = Hote::lance(&hote, D::MODE, |r| D::lit(r)).ok();
+                    actuel = Hote::lance(&hote, D::MODE, |r| D::lit(r), || ()).ok();
                 }
                 let r = actuel.as_mut().and_then(|h| {
                     d.ecrit(&mut h.entree).ok()?;

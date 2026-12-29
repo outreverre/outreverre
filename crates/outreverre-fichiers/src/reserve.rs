@@ -12,9 +12,6 @@ const GENERATION: usize = 24 << 20;
 /// Au-delà, l'extension est tenue pour figée. Une vidéo sur le réseau peut être lente.
 const PATIENCE: Duration = Duration::from_secs(8);
 
-/// Fichier présent en ligne seulement : le lire le téléchargerait.
-pub(crate) const EN_LIGNE: u32 = 0x1000 | 0x4_0000 | 0x40_0000;
-
 pub(crate) struct Reserve<K, V, D> {
     service: Option<Service<K, D>>,
     recentes: HashMap<K, V>,

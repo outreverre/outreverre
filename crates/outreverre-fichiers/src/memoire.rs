@@ -6,13 +6,22 @@ use std::{
     sync::mpsc::{Sender, channel},
 };
 
-use outreverre_core::{Cle, Sens, Tri};
+use outreverre_core::{Cle, Propriete, Sens, Tri};
 use outreverre_shell::Lieu;
 
 use crate::onglet::{Affichage, Souvenir};
 
 /// Au-delà, le fichier est sans doute abîmé.
 const PLUS: usize = 200;
+
+const PROPRIETES: [(char, Propriete); 6] = [
+    ('p', Propriete::PriseLe),
+    ('d', Propriete::Dimensions),
+    ('a', Propriete::Artiste),
+    ('b', Propriete::Album),
+    ('u', Propriete::Duree),
+    ('h', Propriete::Hauteur),
+];
 
 /// `%LOCALAPPDATA%\Outreverre\onglets.txt`
 pub(crate) fn fichier() -> Option<PathBuf> {
@@ -28,6 +37,7 @@ fn ecrit(onglets: &[Souvenir], courant: usize) -> String {
             Cle::Modifie => 'm',
             Cle::Type => 't',
             Cle::Taille => 'o',
+            Cle::Propriete(p) => PROPRIETES.iter().find(|x| x.1 == p).map_or('n', |x| x.0),
         };
         let sens = if s.tri.sens == Sens::Croissant {
             '+'
@@ -90,7 +100,10 @@ fn comprend(texte: &str) -> (Vec<Souvenir>, usize) {
                     'm' => Cle::Modifie,
                     't' => Cle::Type,
                     'o' => Cle::Taille,
-                    _ => Cle::Nom,
+                    c => PROPRIETES
+                        .iter()
+                        .find(|x| x.0 == c)
+                        .map_or(Cle::Nom, |x| Cle::Propriete(x.1)),
                 },
                 sens: if sens == '-' {
                     Sens::Decroissant
@@ -165,7 +178,11 @@ mod tests {
                     Lieu::Dossier(format!("C:\\été {i}").into())
                 },
                 tri: Tri {
-                    cle: if i % 2 == 0 { Cle::Taille } else { Cle::Type },
+                    cle: match PROPRIETES.get(i) {
+                        Some(p) => Cle::Propriete(p.1),
+                        None if i % 2 == 0 => Cle::Taille,
+                        None => Cle::Type,
+                    },
                     sens: if i % 3 == 0 {
                         Sens::Decroissant
                     } else {

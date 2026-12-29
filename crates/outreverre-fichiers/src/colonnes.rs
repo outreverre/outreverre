@@ -3,13 +3,10 @@
 use std::{path::PathBuf, sync::Arc};
 
 use async_channel::Sender;
-use outreverre_core::{Adresse, Entree, Liste};
+use outreverre_core::{Adresse, Entree, Liste, Propriete};
 use outreverre_ipc::DemandeProprietes;
 
-use crate::{
-    onglet::Nouvelle,
-    reserve::{EN_LIGNE, Reserve},
-};
+use crate::{onglet::Nouvelle, reserve::Reserve};
 
 /// Éléments regardés pour deviner la nature d'un dossier.
 const APERCU: usize = 400;
@@ -24,8 +21,8 @@ pub(crate) enum Genre {
     Videos,
 }
 
-/// Titre, largeur, et nom de la propriété chez Windows.
-type Colonne = (&'static str, f32, &'static str);
+/// Titre, largeur et propriété.
+type Colonne = (&'static str, f32, Propriete);
 
 impl Genre {
     fn de(ext: &str) -> Self {
@@ -60,17 +57,17 @@ impl Genre {
         match self {
             Self::General => &[],
             Self::Photos => &[
-                ("Prise le", 130.0, "System.Photo.DateTaken"),
-                ("Dimensions", 110.0, "System.Image.Dimensions"),
+                ("Prise le", 130.0, Propriete::PriseLe),
+                ("Dimensions", 110.0, Propriete::Dimensions),
             ],
             Self::Musique => &[
-                ("Artiste", 140.0, "System.Music.DisplayArtist"),
-                ("Album", 140.0, "System.Music.AlbumTitle"),
-                ("Durée", 80.0, "System.Media.Duration"),
+                ("Artiste", 140.0, Propriete::Artiste),
+                ("Album", 140.0, Propriete::Album),
+                ("Durée", 80.0, Propriete::Duree),
             ],
             Self::Videos => &[
-                ("Durée", 80.0, "System.Media.Duration"),
-                ("Hauteur", 80.0, "System.Video.FrameHeight"),
+                ("Durée", 80.0, Propriete::Duree),
+                ("Hauteur", 80.0, Propriete::Hauteur),
             ],
         }
     }
@@ -96,7 +93,7 @@ pub(crate) fn valeurs(
 ) -> Option<Valeurs> {
     if genre == Genre::General
         || e.est_dossier()
-        || e.attributs & EN_LIGNE != 0
+        || e.est_en_ligne()
         || matches!(e.adresse, Some(Adresse::Shell(_)))
     {
         return None;
@@ -104,7 +101,7 @@ pub(crate) fn valeurs(
     let adresse = chemin.to_string_lossy().into_owned();
     p.prends((chemin, e.modifie, genre), || DemandeProprietes {
         adresse,
-        noms: genre.colonnes().iter().map(|c| c.2.into()).collect(),
+        noms: genre.colonnes().iter().map(|c| c.2.nom().into()).collect(),
     })
 }
 

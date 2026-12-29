@@ -7,10 +7,7 @@ use gpui::RenderImage;
 use outreverre_core::{Adresse, Entree};
 use outreverre_ipc::{DemandeImage, Image};
 
-use crate::{
-    onglet::Nouvelle,
-    reserve::{EN_LIGNE, Reserve},
-};
+use crate::{onglet::Nouvelle, reserve::Reserve};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Cle {
@@ -40,7 +37,7 @@ pub(crate) fn image(
     appareil: bool,
 ) -> Recue {
     let ext = e.extension().to_ascii_lowercase();
-    let en_ligne = e.attributs & EN_LIGNE != 0;
+    let en_ligne = e.est_en_ligne();
     // Lire une photo d'un téléphone pour sa vignette la transférerait en entier.
     let vignette = vignette && !matches!(e.adresse, Some(Adresse::Shell(_)));
     let propre = appareil || matches!(ext.as_str(), "exe" | "lnk" | "ico" | "url" | "scr" | "cur");

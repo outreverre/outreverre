@@ -16,7 +16,7 @@ use gpui::{
     ScrollHandle, ScrollStrategy, Stateful, Subscription, TitlebarOptions, Window, WindowBounds,
     WindowControlArea, WindowOptions, div, img, point, prelude::*, px, size, uniform_list,
 };
-use outreverre_core::{Adresse, Cle, Entree, Groupe, Ligne, Sens, Tri};
+use outreverre_core::{Adresse, Cle, Entree, Groupe, Ligne, Propriete, Sens, Tri};
 use outreverre_shell::{
     Etat, Lieu, hote,
     lieux::{self, Cible},
@@ -27,7 +27,10 @@ use crate::{
     colonnes::{self, Genre, Proprietes},
     icones::{self, Icones},
     memoire::Memoire,
-    onglet::{Affichage, Nouvelle, Onglet, Poste, Souvenir, ailleurs, lit_acces, lit_ce_pc},
+    onglet::{
+        Acces, Affichage, Nouvelle, Onglet, Poste, Souvenir, acces, ailleurs, lit_les_disques,
+        veille_sur_ce_pc,
+    },
     saisie::{Geste, Saisie},
     theme,
     types::Types,
@@ -36,6 +39,8 @@ use crate::{
 
 /// Au-delà, une nouvelle lettre commence une nouvelle recherche.
 const FRAPPE: Duration = Duration::from_millis(1000);
+/// La page de Windows où la découverte du réseau s'allume.
+const PARTAGE: &str = "ms-settings:network-advancedsettings";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -61,7 +66,7 @@ struct Fenetre {
     numeros: u64,
     memoire: Option<Memoire>,
     poste: Poste,
-    acces: Vec<(String, PathBuf)>,
+    acces: Vec<Acces>,
     mode: Mode,
     saisie: Entity<Saisie>,
     focus: FocusHandle,
@@ -131,7 +136,7 @@ impl Fenetre {
         window.focus(&focus, cx);
         cx.spawn(async move |f, cx| Self::ecoute(reception, &f, cx).await)
             .detach();
-        lit_acces(&envoi);
+        ailleurs(&envoi, || Some(acces()));
         let (mut souvenirs, courant, memoire) = match depart {
             Depart::Adresse(a) => {
                 if let Some(a) = a {
@@ -347,6 +352,12 @@ impl Fenetre {
         self.numeros += 1;
         self.mode = Mode::Liste;
         self.o.charge(self.numeros, &self.envoi, &self.poste);
+        let montre = |o: &Onglet| o.charge && *o.lieux.actuel() == Lieu::CePc;
+        if !(montre(&self.o) || self.rangs.iter().flatten().any(montre)) {
+            self.poste.veille = None;
+        } else if self.poste.veille.is_none() {
+            self.poste.veille = veille_sur_ce_pc(&self.envoi);
+        }
         self.note();
     }
 
@@ -390,8 +401,35 @@ impl Fenetre {
     fn relit(&mut self) {
         match &self.o.dossier {
             Some(d) => d.relit(),
-            None => lit_ce_pc(&self.envoi),
+            None => {
+                lit_les_disques(&self.envoi);
+                if let Some(v) = &self.poste.veille {
+                    v.relit();
+                }
+            }
         }
+    }
+
+    fn est_epingle(&self) -> bool {
+        let ici = self.o.lieux.actuel();
+        self.acces
+            .iter()
+            .any(|a| a.epingle && matches!(ici, Lieu::Dossier(p) if *p == a.chemin))
+    }
+
+    /// Épingle le dossier montré au volet de gauche et à l'accès rapide de Windows, ou l'en retire.
+    fn epingle(&mut self) {
+        let Lieu::Dossier(p) = self.o.lieux.actuel().clone() else {
+            return;
+        };
+        self.o.message = None;
+        let (o, oui) = (self.o.ouverture, !self.est_epingle());
+        ailleurs(&self.envoi, move || {
+            Some(match hote::epingle(&hote::programme(), &p, oui) {
+                Ok(()) => acces(),
+                Err(m) => Nouvelle::Echec(o, m),
+            })
+        });
     }
 
     fn lance(&mut self, p: PathBuf) {
@@ -466,10 +504,8 @@ impl Fenetre {
         self.note();
     }
 
-    /// Les groupes ne se voient qu'en détails : les demander y mène.
     fn groupe(&mut self) {
-        self.o.groupe = !(self.o.groupe && self.o.affichage == Affichage::Details);
-        self.o.affichage = Affichage::Details;
+        self.o.groupe = !self.o.groupe;
         self.note();
         if let Some(d) = &self.o.dossier {
             d.groupe(self.o.groupe);
@@ -544,7 +580,8 @@ impl Fenetre {
         cx.notify();
     }
 
-    fn par_page(&self) -> usize {
+    /// Rangées qui tiennent à l'écran, moins une pour garder un repère.
+    fn par_page(&self) -> isize {
         let h = self
             .o
             .defilement
@@ -554,8 +591,7 @@ impl Fenetre {
             .bounds()
             .size
             .height;
-        let rangees = ((h / px(self.o.affichage.case().1)) as usize).saturating_sub(1);
-        rangees.max(1) * self.o.colonnes
+        ((h / px(self.o.affichage.case().1)) as isize - 1).max(1)
     }
 
     /// Raccourcis valables partout dans la fenêtre.
@@ -582,6 +618,7 @@ impl Fenetre {
                 }
             }
             ("g", true, false) => self.groupe(),
+            ("p", true, false) if m.shift => self.epingle(),
             ("f8", ..) => self.change_de_verre(cx),
             ("n", true, false) => {
                 let ici = Some(self.o.lieux.actuel().adresse());
@@ -632,24 +669,17 @@ impl Fenetre {
         let dernier = self.o.vue.liste.len().saturating_sub(1);
         let actif = self.o.rang_actif();
         let page = self.par_page();
-        let cols = self.o.colonnes;
+        let cols = self.o.plan.forme().0;
+        let plan = &self.o.plan;
         let depuis = |f: &dyn Fn(usize) -> usize| actif.map_or(0, f).min(dernier);
         let cherche = !self.o.frappe.0.is_empty() && self.frappe_recente();
         let but = match e.keystroke.key.as_str() {
-            "down" => depuis(&|r| {
-                if r + cols <= dernier {
-                    r + cols
-                } else if r / cols < dernier / cols {
-                    dernier
-                } else {
-                    r
-                }
-            }),
-            "up" => depuis(&|r| r.checked_sub(cols).unwrap_or(r)),
+            "down" => depuis(&|r| plan.voisin(r, 1)),
+            "up" => depuis(&|r| plan.voisin(r, -1)),
             "right" if cols > 1 => depuis(&|r| r + 1),
             "left" if cols > 1 => depuis(&|r| r.saturating_sub(1)),
-            "pagedown" => depuis(&|r| r + page),
-            "pageup" => depuis(&|r| r.saturating_sub(page)),
+            "pagedown" => depuis(&|r| plan.voisin(r, page)),
+            "pageup" => depuis(&|r| plan.voisin(r, -page)),
             "home" => 0,
             "end" => dernier,
             "enter" => {
@@ -934,7 +964,7 @@ impl Fenetre {
         let entrees = fixes.into_iter().chain(
             self.acces
                 .iter()
-                .map(|(n, p)| (n.clone(), Lieu::Dossier(p.clone()))),
+                .map(|a| (a.nom.clone(), Lieu::Dossier(a.chemin.clone()))),
         );
         div()
             .id("acces")
@@ -991,8 +1021,8 @@ impl Fenetre {
         };
         let ce_pc = *self.o.lieux.actuel() == Lieu::CePc;
         let extra = self.extra.colonnes();
-        let fixe = |&(nom, l, _): &(&'static str, f32, &str)| {
-            div().w(px(l)).px_2().flex().items_center().child(nom)
+        let ajoutee = |&(nom, l, p): &(&'static str, f32, Propriete)| {
+            colonne(nom, nom, Cle::Propriete(p)).w(px(l)).flex_none()
         };
         div()
             .h(px(28.0))
@@ -1009,7 +1039,7 @@ impl Fenetre {
                     .when(extra.is_empty(), |d| {
                         d.child(colonne("type", "Type", Cle::Type).w(px(180.0)))
                     })
-                    .children(extra.iter().map(fixe))
+                    .children(extra.iter().map(ajoutee))
             })
             .child(
                 colonne("taille", "Taille", Cle::Taille)
@@ -1026,42 +1056,49 @@ impl Fenetre {
         cx: &mut Context<'_, Self>,
     ) -> Vec<AnyElement> {
         let ce_pc = *self.o.lieux.actuel() == Lieu::CePc;
-        let n = self.o.colonnes;
+        let (colonnes, tranches) = self.o.plan.forme();
         let l = Arc::clone(&self.o.vue.liste);
         let un = |r: usize| Some((l.id(r)?, Arc::clone(l.entree(r)?)));
-        let hauteur = self.o.affichage.case().1;
-        let v: Vec<_> = if self.o.affichage == Affichage::Details {
-            let groupes = self.o.groupes().cloned().unwrap_or_default();
-            rangees
-                .filter_map(|n| match groupes.contenu(n) {
-                    Ligne::Titre(g, combien) => Some(self.titre(g, combien)),
-                    Ligne::Rang(r) => {
-                        let (id, e) = un(r)?;
-                        Some(self.ligne(id, &e, ce_pc, window, cx).into_any_element())
-                    }
-                })
-                .collect()
-        } else {
-            rangees
-                .map(|rangee| {
-                    let cases = (rangee * n..(rangee + 1) * n).map(|r| {
-                        // La dernière rangée garde ses places vides, pour des cases égales.
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .p(px(1.0))
-                            .children(un(r).map(|(id, e)| self.case(id, &e, window, cx)))
-                    });
+        let (hauteur, tranche) = (self.o.affichage.case().1, self.o.hauteur());
+        // Partagé, pour dessiner sans tenir l'onglet.
+        let plan = Arc::clone(&self.o.plan);
+        let premiere = rangees.start;
+        let v: Vec<_> = rangees
+            .map(|n| {
+                let (debut, fin, t) = match plan.contenu(n) {
+                    Ligne::Titre(g, combien) => return self.titre(g, combien),
+                    Ligne::Rangee(debut, fin, t) => (debut, fin, t),
+                };
+                if self.o.affichage == Affichage::Details {
+                    return match un(debut) {
+                        Some((id, e)) => self.ligne(id, &e, ce_pc, window, cx).into_any_element(),
+                        None => div().into_any_element(),
+                    };
+                }
+                let place = div().w_full().h(px(tranche));
+                // Une rangée se dessine d'un bloc, depuis sa première tranche visible.
+                if t > 0 && n > premiere {
+                    return place.into_any_element();
+                }
+                let cases = (debut..debut + colonnes).map(|r| {
+                    // Une rangée incomplète garde ses places vides, pour des cases égales.
+                    let e = un(r).filter(|_| r < fin);
                     div()
-                        .w_full()
-                        .h(px(hauteur))
-                        .pr_4()
-                        .flex()
-                        .children(cases)
-                        .into_any_element()
-                })
-                .collect()
-        };
+                        .flex_1()
+                        .min_w_0()
+                        .p(px(1.0))
+                        .children(e.map(|(id, e)| self.case(id, &e, window, cx)))
+                });
+                let rangee = div().w_full().h(px(hauteur)).pr_4().flex().children(cases);
+                if tranches < 2 {
+                    return rangee.into_any_element();
+                }
+                place
+                    .relative()
+                    .child(rangee.absolute().left_0().top(px(-tranche * t as f32)))
+                    .into_any_element()
+            })
+            .collect();
         self.icones.demande();
         self.proprietes.demande();
         self.types.demande(&self.envoi);
@@ -1072,7 +1109,7 @@ impl Fenetre {
     fn titre(&self, g: &Groupe, combien: usize) -> AnyElement {
         div()
             .w_full()
-            .h(px(self.o.affichage.case().1))
+            .h(px(self.o.hauteur()))
             .pl_3()
             .pr_4()
             .flex()
@@ -1371,7 +1408,13 @@ impl Fenetre {
             ),
         ];
         let ici = self.o.affichage;
-        let groupe = self.o.groupe && ici == Affichage::Details;
+        let epingle = self.est_epingle();
+        let (glyphe, nom) = if epingle {
+            ("\u{e77a}", "Détacher ce dossier")
+        } else {
+            ("\u{e718}", "Épingler ce dossier")
+        };
+        let groupe = self.o.groupe;
         let bouton = |id: &'static str, g, nom: &'static str, devant: bool| {
             div()
                 .id(id)
@@ -1388,6 +1431,17 @@ impl Fenetre {
         div()
             .flex()
             .gap_1()
+            .when(matches!(self.o.lieux.actuel(), Lieu::Dossier(_)), |d| {
+                d.child(
+                    bouton("epingler", glyphe, nom, epingle).on_click(cx.listener(
+                        |f, _, window, cx| {
+                            f.epingle();
+                            window.focus(&f.focus, cx);
+                            cx.notify();
+                        },
+                    )),
+                )
+            })
             .child(
                 bouton("verre", "\u{e7b3}", "Changer de verre", false).on_click(cx.listener(
                     |f, _, window, cx| {
@@ -1427,18 +1481,14 @@ impl Fenetre {
             Genre::General
         };
         let n = ((utile / px(self.o.affichage.case().0)) as usize).max(1);
-        if n != self.o.colonnes {
-            self.o.colonnes = n;
-            self.o
-                .defile_a(self.o.rang_actif().unwrap_or(0), ScrollStrategy::Center);
-        }
+        self.o.ajuste(n);
     }
 
     /// Hauteur de la vue, place et hauteur du curseur. Rien si tout tient.
     fn curseur(&self) -> Option<(Pixels, Pixels, Pixels)> {
         let etat = self.o.defilement.0.borrow();
         let vue = etat.base_handle.bounds().size.height;
-        let total = px(self.o.affichage.case().1) * self.o.rangees() as f32;
+        let total = px(self.o.hauteur()) * self.o.plan.lignes() as f32;
         if vue <= px(0.0) || total <= vue {
             return None;
         }
@@ -1451,7 +1501,7 @@ impl Fenetre {
         let Some((vue, _, haut)) = self.curseur() else {
             return;
         };
-        let total = px(self.o.affichage.case().1) * self.o.rangees() as f32;
+        let total = px(self.o.hauteur()) * self.o.plan.lignes() as f32;
         let part = (y / (vue - haut)).clamp(0.0, 1.0);
         let etat = self.o.defilement.0.borrow();
         let x = etat.base_handle.offset().x;
@@ -1526,7 +1576,13 @@ impl Fenetre {
         match self.o.vue.etat {
             Etat::EnCours => texte.push_str(", lecture en cours"),
             Etat::NonSuivi => texte.push_str(", F5 pour actualiser"),
+            // Windows n'annonce pas toutes les machines qui arrivent.
+            _ if self.sur_le_reseau() => texte.push_str(", F5 pour actualiser"),
             _ => {}
+        }
+        if self.o.vue.a_lire > 0 {
+            let n = milliers(self.o.vue.a_lire as u64);
+            texte = format!("{texte}, tri en cours : encore {n} à lire");
         }
         div()
             .h(px(30.0))
@@ -1547,26 +1603,71 @@ impl Fenetre {
             )
     }
 
-    fn vide(&self) -> Option<Div> {
+    /// Dans la liste des machines, ou celle des partages de l'une d'elles.
+    fn sur_le_reseau(&self) -> bool {
+        matches!(self.o.lieux.actuel(), Lieu::Virtuel(v)
+            if v.adresse == lieux::RESEAU || v.adresse.starts_with(r"\\"))
+    }
+
+    fn vide(&self, cx: &mut Context<'_, Self>) -> Option<Div> {
+        let machines =
+            matches!(self.o.lieux.actuel(), Lieu::Virtuel(v) if v.adresse == lieux::RESEAU);
+        let mut aide = false;
         let texte = match &self.o.vue.etat {
             Etat::Erreur(m) => m.clone(),
+            Etat::EnCours if machines && self.o.vue.liste.is_empty() => {
+                "Recherche des machines du réseau…".into()
+            }
             Etat::EnCours => return None,
             _ if !self.o.vue.liste.is_empty() => return None,
             _ if !self.o.filtre.is_empty() => "Aucun nom ne correspond".into(),
             _ if self.o.vue.liste.total > 0 => {
                 "Seulement des éléments cachés. Ctrl+H les montre".into()
             }
+            _ if machines => {
+                aide = true;
+                "Aucune machine visible sur le réseau".into()
+            }
             _ => "Ce dossier est vide".into(),
+        };
+        let reglages = || {
+            div()
+                .id("reglages-reseau")
+                .px_4()
+                .py_2()
+                .rounded(px(8.0))
+                .bg(theme::survol())
+                .hover(|s| s.bg(theme::choisi()))
+                .text_color(theme::clair())
+                .child("Ouvrir les paramètres de partage de Windows")
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|f, _, _, cx| {
+                    f.lance(PathBuf::from(PARTAGE));
+                    cx.notify();
+                }))
         };
         Some(
             div()
                 .absolute()
-                .size_full()
+                // Sans bords, il se rangerait sous la liste, hors de la vue.
+                .inset_0()
+                .px_6()
+                .text_center()
                 .flex()
+                .flex_col()
+                .gap_4()
                 .items_center()
                 .justify_center()
                 .text_color(theme::doux())
-                .child(texte),
+                .child(texte)
+                .when(aide, |d| {
+                    d.child(div().max_w(px(460.0)).text_center().child(
+                        "La découverte du réseau est peut-être coupée sur ce PC. Pour aller \
+                         droit à une machine, tapez \\\\ et son nom dans la barre d'adresse \
+                         (Ctrl+L).",
+                    ))
+                    .child(reglages())
+                }),
         )
     }
 }
@@ -1705,13 +1806,13 @@ impl Render for Fenetre {
                                     .child(
                                         uniform_list(
                                             "liste",
-                                            self.o.rangees(),
+                                            self.o.plan.lignes(),
                                             cx.processor(Self::rangees),
                                         )
                                         .track_scroll(&self.o.defilement)
                                         .size_full(),
                                     )
-                                    .children(self.vide())
+                                    .children(self.vide(cx))
                                     .children(self.ascenseur(cx)),
                             )
                             .child(self.pied()),
@@ -1998,7 +2099,7 @@ mod tests {
             f.affiche(Affichage::Icones);
             cx.notify();
         });
-        attend(&f, cx, "grille", |f| f.o.colonnes > 1);
+        attend(&f, cx, "grille", |f| f.o.plan.forme().0 > 1);
         f.read_with(cx, |f, _| {
             assert_eq!(actif(f).as_deref(), Some("delta 10.txt"))
         });
@@ -2042,7 +2143,7 @@ mod tests {
         cx.simulate_keystrokes("end ctrl-g");
         // Dossiers, A, B, C et D : une ligne de titre chacun.
         attend(&f, cx, "groupé", |f| {
-            f.o.groupes().is_some_and(|g| g.titres() == 5) && f.o.rangees() == 11
+            f.o.vue.groupes.titres() == 5 && f.o.plan.lignes() == 11
         });
         f.read_with(cx, |f, _| {
             assert_eq!(actif(f).as_deref(), Some("delta 10.txt"));
@@ -2052,8 +2153,22 @@ mod tests {
         attend(&f, cx, "sous le titre suivant", |f| {
             actif(f).as_deref() == Some("alpha.txt")
         });
+        // En icônes, une rangée par groupe, haute de quatre lignes.
+        f.update(cx, |f, cx| {
+            f.affiche(Affichage::Icones);
+            cx.notify();
+        });
+        attend(&f, cx, "icônes groupées", |f| {
+            f.o.plan.forme().1 == 4 && f.o.plan.lignes() == 5 + 5 * 4
+        });
+        cx.simulate_keystrokes("home down down");
+        attend(&f, cx, "deux groupes plus bas", |f| {
+            f.o.rang_actif().map(|r| f.o.plan.ligne(r)) == Some(11)
+        });
         cx.simulate_keystrokes("ctrl-g");
-        attend(&f, cx, "dégroupé", |f| f.o.rangees() == 6);
+        attend(&f, cx, "dégroupé", |f| {
+            f.o.plan.lignes() == 1 && f.o.plan.forme().1 == 1
+        });
     }
 
     #[test]
