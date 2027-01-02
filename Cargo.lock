@@ -3517,6 +3517,7 @@ dependencies = [
  "image",
  "outreverre-core",
  "outreverre-ipc",
+ "outreverre-ops",
  "outreverre-shell",
  "outreverre-verre",
  "outreverre-vitre",

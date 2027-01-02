@@ -1,7 +1,7 @@
 # 0015 : écrire sur le disque sans rien perdre
 
-- **État** : accepté pour la copie, le déplacement, le renommage et la suppression définitive. La fenêtre ne s'en sert pas encore.
-- **Code** : `outreverre-ops`
+- **État** : accepté pour la copie, le déplacement, le renommage et la suppression définitive. La fenêtre de fichiers s'en sert.
+- **Code** : `outreverre-ops`, `outreverre-travail`, et `fenetre/ecriture.rs` dans `outreverre-fichiers`
 
 ## Décision
 
@@ -16,6 +16,10 @@
 - **Annuler lit le journal** et fait les gestes contraires, dans l'ordre inverse. L'annulation a son propre journal : l'annuler rétablit. Ce qu'une copie a créé va à la Corbeille, jamais au néant. Un fichier remplacé ne peut pas revenir, et la fenêtre le dit.
 - **La Corbeille passe par Windows**, dans l'hôte jetable. Quand elle ne peut pas prendre un élément, Windows l'effacerait pour de bon : on l'en empêche, et la fenêtre demande.
 - **Le travail se fait dans un programme à part**, `outreverre-travail`. Si la fenêtre se ferme, il finit, sans rien remplacer et en laissant de côté ce qui demanderait une réponse.
+- **Dans la fenêtre, Entrée prend toujours le choix qui ne perd rien** : garder les deux, ne pas supprimer. Échap arrête. Une touche tenue ne répond pas à une question.
+- **Les questions et l'avancement se montrent sous la liste**, jamais par-dessus : on peut continuer à parcourir. Une opération de moins de 0,4 s ne montre rien.
+- **L'historique appartient à une fenêtre.** Une annulation attend la fin de la précédente, et se refuse pendant une opération neuve.
+- **Lâcher sur le même disque déplace, ailleurs copie.** Ctrl copie, Maj déplace, comme l'Explorateur.
 - **Les essais qui effacent demandent un disque jetable**, désigné par `OUTREVERRE_JETABLE`. Sans cette variable, ils ne font rien : sur un poste de travail, leur réussite ne prouve donc rien.
 
 ## Ce qui est démontré
@@ -26,6 +30,8 @@
 - Disque plein, fichier occupé, annulation en cours : la source est intacte et rien ne reste à destination.
 - Machine virtuelle éteinte d'un coup pendant le déplacement de 400 fichiers entre deux disques, 12 fois : à chaque redémarrage, chaque fichier existait entier d'un côté au moins. Les deux séries sont allées au bout, sans fichier temporaire oublié. Cet essai date d'avant l'ajout de l'annulation.
 - Annulation : 40 suites de douze opérations au hasard (copies, déplacements, noms échangés), défaites une à une, rétablies, puis défaites encore. Noms et contenus sont comparés à chaque pas. Dates et attributs le sont sur un arbre complet, déplacé et remis cinq fois.
+- Fenêtre simulée, avec les vrais programmes : chaque geste va de la touche au disque et en revient. Les gestes qui enlèvent, le presse-papiers et la Corbeille ne sont essayés que sur un disque jetable.
+- Vraie fenêtre, sur des fichiers d'essai : renommer, annuler, glisser avec Ctrl, doublon, avancement d'une copie de 4 Go.
 - Corbeille : dossier, nom accentué et jonction jetés puis restaurés. Une place reprise entre-temps n'est pas écrasée.
 
 ## Ce qui manque
@@ -33,6 +39,7 @@
 - Deux noms d'un même fichier (liens physiques) deviennent deux fichiers.
 - Le propriétaire n'est pas conservé. Un volume FAT n'a ni droits ni flux secondaires, et cette perte n'est pas encore annoncée.
 - Pendant la copie, le fichier temporaire porte un court moment les droits hérités du dossier d'arrivée.
+- Glisser depuis ou vers un autre programme, renommer en série, et agir avec les droits d'administrateur.
 - Les vieux journaux ne sont pas encore effacés.
 - Le refus d'effacer là où la Corbeille n'existe pas n'a pas été essayé : la machine d'essai n'a pas de partage réseau.
 - Une vraie panne de courant peut aussi vider le cache du disque lui-même. Une machine virtuelle éteinte ne reproduit pas ce cas.

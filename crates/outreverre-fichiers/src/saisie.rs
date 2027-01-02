@@ -1,4 +1,4 @@
-//! Champ de texte d'une ligne, pour l'adresse et le filtre.
+//! Champ de texte d'une ligne, pour l'adresse, le filtre et le nom d'un élément.
 //!
 //! GPUI n'en fournit pas. La forme suit son exemple `input.rs` (Apache-2.0).
 
@@ -55,10 +55,11 @@ impl Saisie {
         &self.texte
     }
 
-    /// Remplace le texte et le sélectionne en entier.
-    pub(crate) fn remplit(&mut self, texte: String, cx: &mut Context<'_, Self>) {
+    /// Remplace le texte et en sélectionne les `choisis` premiers octets, sur une frontière de
+    /// caractère.
+    pub(crate) fn remplit(&mut self, texte: String, choisis: usize, cx: &mut Context<'_, Self>) {
         self.ancre = 0;
-        self.curseur = texte.len();
+        self.curseur = choisis;
         self.texte = texte;
         self.compose = None;
         cx.notify();

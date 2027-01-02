@@ -1,5 +1,7 @@
 //! La fenêtre de fichiers. Elle ne touche ni disque ni COM : tout passe par des fils à part.
 
+pub(crate) mod ecriture;
+
 use std::{
     ffi::OsString,
     ops::Range,
@@ -36,6 +38,7 @@ use crate::{
     types::Types,
     verre::Verre,
 };
+use ecriture::{Ecriture, Traine};
 
 /// Au-delà, une nouvelle lettre commence une nouvelle recherche.
 const FRAPPE: Duration = Duration::from_millis(1000);
@@ -47,6 +50,8 @@ enum Mode {
     Liste,
     Adresse,
     Filtre,
+    /// Le nom de cet élément.
+    Nom(u32),
 }
 
 /// Ce qu'une fenêtre montre en s'ouvrant.
@@ -81,6 +86,7 @@ struct Fenetre {
     types: Types,
     /// Colonnes ajoutées aux détails, si la fenêtre est assez large.
     extra: Genre,
+    ecriture: Ecriture,
     envoi: Sender<Nouvelle>,
     _abonnements: Vec<Subscription>,
 }
@@ -130,12 +136,15 @@ impl Fenetre {
         let active = cx.observe_window_activation(window, |f: &mut Self, window, _| {
             if window.is_window_active() {
                 f.verre.verifie(window, &f.envoi);
+                f.verifie_la_coupe();
             }
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        cx.spawn(async move |f, cx| Self::ecoute(reception, &f, cx).await)
-            .detach();
+        cx.spawn_in(window, async move |f, cx| {
+            Self::ecoute(reception, &f, cx).await;
+        })
+        .detach();
         ailleurs(&envoi, || Some(acces()));
         let (mut souvenirs, courant, memoire) = match depart {
             Depart::Adresse(a) => {
@@ -184,10 +193,12 @@ impl Fenetre {
             proprietes: colonnes::proprietes(envoi.clone()),
             types: Types::default(),
             extra: Genre::General,
+            ecriture: Ecriture::new(),
             envoi,
             _abonnements: vec![abonnement, bouge, active],
         };
         f.verre.verifie(window, &f.envoi);
+        f.cherche_les_coupees();
         f.charge();
         f.defilement_onglets.scroll_to_item(courant);
         f
@@ -196,20 +207,27 @@ impl Fenetre {
     async fn ecoute(
         reception: Receiver<Nouvelle>,
         f: &gpui::WeakEntity<Self>,
-        cx: &mut gpui::AsyncApp,
+        cx: &mut gpui::AsyncWindowContext,
     ) {
         while let Ok(n) = reception.recv().await {
-            if f.update(cx, |f, cx| f.apprend(n, cx)).is_err() {
+            let dit = cx.update(|window, cx| f.update(cx, |f, cx| f.apprend(n, window, cx)));
+            if !matches!(dit, Ok(Ok(()))) {
                 return;
             }
         }
     }
 
-    fn apprend(&mut self, n: Nouvelle, cx: &mut Context<'_, Self>) {
+    fn apprend(&mut self, n: Nouvelle, window: &mut Window, cx: &mut Context<'_, Self>) {
         match n {
             Nouvelle::Vue(o, v) => {
                 if o == self.o.ouverture {
                     self.o.recoit(v);
+                    self.nomme_le_cree(window, cx);
+                    // L'élément qu'on renommait a disparu.
+                    if matches!(self.mode, Mode::Nom(id) if self.o.vue.liste.rang(id).is_none()) {
+                        self.mode = Mode::Liste;
+                        window.focus(&self.focus, cx);
+                    }
                 } else {
                     // Un onglet caché reste à jour, sans redessiner la fenêtre.
                     if let Some(o) = self.rangs.iter_mut().flatten().find(|x| x.ouverture == o) {
@@ -235,6 +253,7 @@ impl Fenetre {
                 self.verre.recoit(r, cx);
             }
             Nouvelle::Vitre(n, a) => self.verre.avise(n, a),
+            Nouvelle::Ecrit(e) => self.apprend_d_ecrire(e, window, cx),
             Nouvelle::Redessine => {}
             Nouvelle::Disques(d) => {
                 self.poste.disques = d;
@@ -558,7 +577,8 @@ impl Fenetre {
             _ => String::new(),
         };
         self.saisie.update(cx, |s, cx| {
-            s.remplit(texte, cx);
+            let tout = texte.len();
+            s.remplit(texte, tout, cx);
             window.focus(&s.focus, cx);
         });
         cx.notify();
@@ -575,6 +595,8 @@ impl Fenetre {
         match (self.mode, geste) {
             (Mode::Filtre, Geste::Change) => self.filtre_par(&texte),
             (_, Geste::Change) => {}
+            // Un nom refusé reste à corriger.
+            (Mode::Nom(id), Geste::Valide) if !self.donne_le_nom(id, &texte, cx) => {}
             (mode, fin) => {
                 if mode == Mode::Adresse && *fin == Geste::Valide {
                     let ici = self.o.lieux.actuel().clone();
@@ -636,7 +658,7 @@ impl Fenetre {
             ("p", true, false) if m.shift => self.epingle(),
             ("o", true, false) if m.shift => self.ouvre_avec(),
             ("f8", ..) => self.change_de_verre(cx),
-            ("n", true, false) => {
+            ("n", true, false) if !m.shift => {
                 let ici = Some(self.o.lieux.actuel().adresse());
                 cx.defer(move |cx| ouvre(Depart::Adresse(ici), true, cx));
             }
@@ -677,7 +699,15 @@ impl Fenetre {
     }
 
     /// Déplacements et choix dans la liste.
-    fn touche_liste(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<'_, Self>) {
+    fn touche_liste(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<'_, Self>) {
+        // Le champ du nom est dans la liste : ce qu'il laisse passer n'est pas pour elle.
+        if matches!(self.mode, Mode::Nom(_)) {
+            return;
+        }
+        if self.touche_ecriture(e, window, cx) {
+            cx.stop_propagation();
+            return cx.notify();
+        }
         let m = e.keystroke.modifiers;
         if m.alt || m.platform {
             return;
@@ -838,6 +868,7 @@ impl Fenetre {
                     .enumerate()
                     .skip(saute)
                     .map(|(i, (nom, l))| {
+                        let depot = l.clone();
                         div()
                             .flex()
                             .items_center()
@@ -850,7 +881,7 @@ impl Fenetre {
                                         .text_color(theme::doux()),
                                 )
                             })
-                            .child(
+                            .child(Self::accueille(
                                 div()
                                     .id(("etape", i))
                                     .px(px(6.0))
@@ -865,7 +896,9 @@ impl Fenetre {
                                         cx.stop_propagation();
                                         cx.notify();
                                     })),
-                            )
+                                depot,
+                                cx,
+                            ))
                     }),
             )
             // Le vide à droite du chemin sert à le saisir.
@@ -989,8 +1022,8 @@ impl Fenetre {
             .px_2()
             .overflow_y_scroll()
             .children(entrees.enumerate().map(|(i, (nom, l))| {
-                let actuel = l == *ici;
-                div()
+                let (actuel, depot) = (l == *ici, l.clone());
+                let d = div()
                     .id(("acces", i))
                     .h(px(36.0))
                     .px_3()
@@ -1009,7 +1042,8 @@ impl Fenetre {
                         f.va(l.clone());
                         window.focus(&f.focus, cx);
                         cx.notify();
-                    }))
+                    }));
+                Self::accueille(d, depot, cx)
             }))
     }
 
@@ -1146,7 +1180,8 @@ impl Fenetre {
     fn element(&self, id: u32, e: &Entree, cx: &mut Context<'_, Self>) -> Stateful<Div> {
         let choisi = self.o.selection.contient(id);
         let actif = self.o.selection.actif() == Some(id);
-        div()
+        let efface = e.est_cache() || self.ecriture.est_coupe(self.o.lieux.actuel(), e);
+        let d = div()
             .id(("element", id))
             .aria_selected(choisi)
             .rounded(px(8.0))
@@ -1154,16 +1189,20 @@ impl Fenetre {
             .border_color(if actif { theme::actif() } else { gpui::rgba(0) })
             .when(choisi, |d| d.bg(theme::choisi()))
             .when(!choisi, |d| d.hover(|s| s.bg(theme::survol())))
-            .when(e.est_cache(), |d| d.opacity(0.6))
+            .when(efface, |d| d.opacity(0.6))
             // À l'appui, comme Windows : attendre le relâchement paraît lent.
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |f, e: &MouseDownEvent, window, cx| {
+                    f.quitte_le_nom(cx);
+                    f.ecriture.appui = None;
                     let l = &f.o.vue.liste;
                     // Une rafale a pu déplacer l'élément depuis son dessin.
                     let Some(rang) = l.rang(id) else { return };
                     match (e.modifiers.shift, e.modifiers.control) {
                         (true, _) => f.o.selection.etend(l, rang),
+                        // Il part peut-être avec les autres : on décide au relâchement.
+                        _ if f.o.selection.contient(id) => f.ecriture.appui = Some(id),
                         (_, true) => f.o.selection.bascule(l, rang),
                         _ => f.o.selection.seul(l, rang),
                     }
@@ -1183,13 +1222,24 @@ impl Fenetre {
                 }),
             )
             .on_click(cx.listener(move |f, e: &ClickEvent, _, cx| {
-                if e.click_count() == 2
-                    && let Some(rang) = f.o.vue.liste.rang(id)
-                {
+                let Some(rang) = f.o.vue.liste.rang(id) else {
+                    return;
+                };
+                if f.ecriture.appui.take() == Some(id) {
+                    let l = &f.o.vue.liste;
+                    if e.modifiers().control {
+                        f.o.selection.bascule(l, rang);
+                    } else {
+                        f.o.selection.seul(l, rang);
+                    }
+                    cx.notify();
+                }
+                if e.click_count() == 2 {
                     f.ouvre_rang(rang);
                     cx.notify();
                 }
-            }))
+            }));
+        self.glissant(d, id, e, cx)
     }
 
     /// L'image de Windows, ou notre dessin en attendant. Les dossiers gardent le nôtre.
@@ -1218,6 +1268,21 @@ impl Fenetre {
         }
     }
 
+    /// Le champ où taper le nom de cet élément, si on le renomme.
+    fn champ_du_nom(&self, id: u32) -> Option<Div> {
+        (self.mode == Mode::Nom(id)).then(|| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .px_1()
+                .rounded(px(4.0))
+                .bg(theme::courant())
+                .border_1()
+                .border_color(theme::lumiere())
+                .child(self.saisie.clone())
+        })
+    }
+
     fn case(
         &mut self,
         id: u32,
@@ -1227,7 +1292,7 @@ impl Fenetre {
     ) -> Stateful<Div> {
         let cote = self.o.affichage.cote();
         let icone = self.icone(e, cote, window);
-        let nom = e.nom.to_string();
+        let nom = self.champ_du_nom(id);
         let d = self
             .element(id, e, cx)
             .size_full()
@@ -1235,10 +1300,9 @@ impl Fenetre {
             .flex()
             .items_center();
         if self.o.affichage == Affichage::Liste {
-            return d
-                .gap_3()
-                .child(icone)
-                .child(div().flex_1().min_w_0().truncate().child(nom));
+            return d.gap_3().child(icone).child(
+                nom.unwrap_or_else(|| div().flex_1().min_w_0().truncate().child(e.nom.to_string())),
+            );
         }
         d.flex_col()
             .pt_2()
@@ -1251,16 +1315,19 @@ impl Fenetre {
                     .items_center()
                     .child(icone),
             )
-            .child(
-                div()
-                    .w_full()
-                    .text_center()
-                    .text_size(px(12.0))
-                    .line_height(px(15.0))
-                    .text_ellipsis()
-                    .line_clamp(2)
-                    .child(nom),
-            )
+            .child(nom.map_or_else(
+                || {
+                    div()
+                        .w_full()
+                        .text_center()
+                        .text_size(px(12.0))
+                        .line_height(px(15.0))
+                        .text_ellipsis()
+                        .line_clamp(2)
+                        .child(e.nom.to_string())
+                },
+                |d| d.w_full().flex_none().text_size(px(12.0)),
+            ))
     }
 
     fn ligne(
@@ -1310,7 +1377,9 @@ impl Fenetre {
                     .items_center()
                     .gap_3()
                     .child(icone)
-                    .child(div().flex_1().min_w_0().truncate().child(e.nom.to_string())),
+                    .child(self.champ_du_nom(id).unwrap_or_else(|| {
+                        div().flex_1().min_w_0().truncate().child(e.nom.to_string())
+                    })),
             )
             .when(!ce_pc, |d| {
                 d.child(cellule(150.0, date_courte(e.modifie)))
@@ -1329,7 +1398,8 @@ impl Fenetre {
         }
         let onglets = (0..self.rangs.len()).map(|i| {
             let devant = i == self.courant;
-            div()
+            let depot = self.onglet(i).lieux.actuel().clone();
+            let d = div()
                 .id(("onglet", i))
                 .h(px(32.0))
                 .flex_1()
@@ -1381,7 +1451,8 @@ impl Fenetre {
                         f.ferme(i, window);
                         cx.notify();
                     }),
-                )
+                );
+            Self::accueille(d, depot, cx)
         });
         Some(
             div()
@@ -1834,11 +1905,17 @@ impl Render for Fenetre {
                                         MouseButton::Left,
                                         cx.listener(|f, _, window, cx| {
                                             // Clic dans le vide.
+                                            f.quitte_le_nom(cx);
                                             f.o.selection.vide();
                                             window.focus(&f.focus, cx);
                                             cx.notify();
                                         }),
                                     )
+                                    // Hors d'un dossier de la liste : dans celui qu'elle montre.
+                                    .on_drop(cx.listener(|f, t: &Traine, window, cx| {
+                                        let ici = f.o.lieux.actuel().clone();
+                                        f.recueille(t, &ici, window, cx);
+                                    }))
                                     .child(
                                         uniform_list(
                                             "liste",
@@ -1851,6 +1928,7 @@ impl Render for Fenetre {
                                     .children(self.vide(cx))
                                     .children(self.ascenseur(cx)),
                             )
+                            .children(self.cartes(cx))
                             .child(self.pied()),
                     ),
             )
@@ -1935,11 +2013,15 @@ mod tests {
     }
 
     /// Dossier temporaire à nous, retiré à la fin.
-    struct Banc(PathBuf);
+    pub(super) struct Banc(pub(super) PathBuf);
 
     impl Banc {
-        fn new(nom: &str) -> Self {
-            let p = std::env::temp_dir().join(format!("outreverre-f-{nom}-{}", std::process::id()));
+        pub(super) fn new(nom: &str) -> Self {
+            Self::dans(&std::env::temp_dir(), nom)
+        }
+
+        pub(super) fn dans(base: &std::path::Path, nom: &str) -> Self {
+            let p = base.join(format!("outreverre-f-{nom}-{}", std::process::id()));
             std::fs::create_dir_all(p.join("Beta")).unwrap();
             for n in [
                 "alpha.txt",
@@ -1953,15 +2035,21 @@ mod tests {
             std::fs::write(p.join("Beta").join("dedans.txt"), "x").unwrap();
             Self(p)
         }
+
+        /// À côté, pour ne pas changer la liste.
+        pub(super) fn journaux(&self) -> PathBuf {
+            self.0.with_extension("journaux")
+        }
     }
 
     impl Drop for Banc {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+            let _ = std::fs::remove_dir_all(self.journaux());
         }
     }
 
-    fn attend(
+    pub(super) fn attend(
         f: &Entity<Fenetre>,
         cx: &mut VisualTestContext,
         quoi: &str,
@@ -1978,12 +2066,12 @@ mod tests {
         }
     }
 
-    fn actif(f: &Fenetre) -> Option<String> {
+    pub(super) fn actif(f: &Fenetre) -> Option<String> {
         let e = f.o.vue.liste.entree(f.o.rang_actif()?)?;
         Some(e.nom.to_string())
     }
 
-    fn pret(f: &Fenetre, p: &std::path::Path) -> bool {
+    pub(super) fn pret(f: &Fenetre, p: &std::path::Path) -> bool {
         *f.o.lieux.actuel() == Lieu::Dossier(p.to_owned()) && f.o.vue.etat == Etat::Pret
     }
 
