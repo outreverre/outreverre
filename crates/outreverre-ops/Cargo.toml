@@ -23,3 +23,8 @@ features = [
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
+
+# Disques virtuels débranchés pendant une opération : voir tests/arrachage.rs.
+[target.'cfg(windows)'.dev-dependencies.windows]
+version = "0.101"
+features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_Vhd", "Win32_System_IO"]
