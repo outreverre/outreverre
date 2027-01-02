@@ -5,6 +5,7 @@
 
 pub mod dossier;
 pub mod ecran;
+pub mod glisser;
 pub mod hote;
 mod lecture;
 pub mod lieux;

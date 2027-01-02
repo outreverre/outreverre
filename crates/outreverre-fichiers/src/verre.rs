@@ -136,7 +136,8 @@ pub(crate) struct Verre {
     echecs: u8,
 }
 
-fn fenetre(window: &Window) -> Option<isize> {
+/// La poignée Windows de cette fenêtre. Une fenêtre d'essai n'en a pas.
+pub(crate) fn poignee(window: &Window) -> Option<isize> {
     // Le trait et la fenêtre ont chacun leur `window_handle`.
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
@@ -145,7 +146,7 @@ fn fenetre(window: &Window) -> Option<isize> {
 }
 
 fn ou(window: &Window) -> Option<Place> {
-    place(fenetre(window)?)
+    place(poignee(window)?)
 }
 
 fn image(largeur: usize, hauteur: usize, pixels: Vec<u8>) -> Option<Arc<RenderImage>> {
@@ -210,7 +211,7 @@ impl Verre {
             self.direct = None;
             self.demandee = None;
         } else if self.vive.is_none() {
-            self.vive = fenetre(window).and_then(|h| {
+            self.vive = poignee(window).and_then(|h| {
                 self.tour += 1;
                 let (envoi, tour) = (envoi.clone(), self.tour);
                 let avis = move |a| {

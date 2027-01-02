@@ -75,7 +75,7 @@ fn numero() -> u32 {
 }
 
 /// `DROPFILES`, puis chaque chemin et son zéro, puis un zéro de plus.
-fn liste(chemins: &[PathBuf]) -> Vec<u8> {
+pub(crate) fn liste(chemins: &[PathBuf]) -> Vec<u8> {
     let mut t = vec![0; TETE];
     t.splice(0..4, (TETE as u32).to_le_bytes());
     t.splice(16..20, 1_u32.to_le_bytes());
@@ -87,9 +87,9 @@ fn liste(chemins: &[PathBuf]) -> Vec<u8> {
     t
 }
 
-fn pose(format: u32, t: &[u8]) -> Result<()> {
-    // SAFETY: mémoire allouée à la bonne taille, remplie pendant qu'elle est verrouillée. Elle
-    // appartient au presse-papiers dès qu'il l'accepte, à nous sinon.
+/// Une copie de `t` dans la mémoire que les programmes se passent. À rendre par qui la reçoit.
+pub(crate) fn alloue(t: &[u8]) -> Result<HGLOBAL> {
+    // SAFETY: mémoire allouée à la bonne taille, remplie pendant qu'elle est verrouillée.
     unsafe {
         let m = GlobalAlloc(GMEM_MOVEABLE, t.len())?;
         let p = GlobalLock(m).cast::<u8>();
@@ -100,6 +100,14 @@ fn pose(format: u32, t: &[u8]) -> Result<()> {
         }
         p.copy_from_nonoverlapping(t.as_ptr(), t.len());
         let _ = GlobalUnlock(m);
+        Ok(m)
+    }
+}
+
+fn pose(format: u32, t: &[u8]) -> Result<()> {
+    let m = alloue(t)?;
+    // SAFETY: la mémoire appartient au presse-papiers dès qu'il l'accepte, à nous sinon.
+    unsafe {
         if let Err(e) = SetClipboardData(format, Some(HANDLE(m.0))) {
             let _ = GlobalFree(Some(m));
             return Err(e);
