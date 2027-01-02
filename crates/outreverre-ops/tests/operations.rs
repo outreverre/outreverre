@@ -556,11 +556,11 @@ fn ouvrier() {
     };
     fs::write(b.join("parti"), "").unwrap();
     let mut s = Repond::new(Choix::Remplace);
-    let suite = interrompues(&r.journaux).unwrap();
     // Coupé une fois l'opération finie : la refaire serait une autre copie, par-dessus la première.
     let finie = fs::read_dir(&r.journaux).is_ok_and(|mut d| {
         d.any(|f| lit(&fs::read(f.unwrap().path()).unwrap()).0.last() == Some(&Note::Fin))
     });
+    let suite = interrompues(&r.journaux).unwrap();
     if suite.is_empty() && !finie {
         let genre = if std::env::var_os("OUTREVERRE_COPIE").is_some() {
             Genre::Copie
