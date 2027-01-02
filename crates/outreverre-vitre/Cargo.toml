@@ -32,5 +32,9 @@ features = [
     "Win32_UI_WindowsAndMessaging",
 ]
 
+# Lire un fond et écrire l'aperçu du verre.
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+
 [lints]
 workspace = true

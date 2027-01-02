@@ -64,7 +64,7 @@ use crate::{
 };
 
 /// La réfraction va chercher au-delà du bord, en pixels à 100 %.
-const MARGE: f32 = 72.0;
+pub(crate) const MARGE: f32 = 72.0;
 /// Coins que Windows 11 donne aux fenêtres, en pixels à 100 %.
 const COIN: f32 = 8.0;
 /// Une fenêtre neuve a ce temps pour donner une image ; ensuite, on dessine sans elle.
@@ -82,7 +82,7 @@ thread_local! {
 /// Doit rester identique au `cbuffer Zone` de `vitre.hlsl`.
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Zone {
+pub(crate) struct Zone {
     pose: [f32; 4],
     cible: [f32; 2],
     dpr: f32,
@@ -92,6 +92,36 @@ struct Zone {
     clair: f32,
     coin: f32,
     _vide: f32,
+}
+
+impl Zone {
+    /// La passe du verre : `cible` et `marge` en pixels d'écran, le reste à 100 %.
+    pub(crate) fn vitre(
+        cible: [f32; 2],
+        dpr: f32,
+        marge: f32,
+        regle: &Reglage,
+        clair: bool,
+        coin: f32,
+    ) -> Self {
+        let [l, h] = cible;
+        Self {
+            pose: [0.0; 4],
+            cible,
+            dpr,
+            marge,
+            doux: [
+                regle.gauche,
+                regle.haut,
+                l / dpr - regle.gauche - regle.droite,
+                h / dpr - regle.haut - regle.bas,
+            ],
+            flou: regle.flou,
+            clair: f32::from(u8::from(clair)),
+            coin,
+            _vide: 0.0,
+        }
+    }
 }
 
 unsafe extern "system" fn evenement(
@@ -642,20 +672,14 @@ impl Fil<'_> {
         let plein = unsafe { IsZoomed(self.fenetre) }.as_bool();
         g.remplit(
             &self.cb,
-            &Zone {
-                cible: [l, h],
-                marge: self.marge as f32,
-                doux: [
-                    regle.gauche,
-                    regle.haut,
-                    l / self.dpr - regle.gauche - regle.droite,
-                    h / self.dpr - regle.haut - regle.bas,
-                ],
-                flou: regle.flou,
-                clair: f32::from(u8::from(self.clair.unwrap_or_default())),
-                coin: if plein { 0.0 } else { COIN },
-                ..base
-            },
+            &Zone::vitre(
+                [l, h],
+                self.dpr,
+                self.marge as f32,
+                &regle,
+                self.clair.unwrap_or_default(),
+                if plein { 0.0 } else { COIN },
+            ),
         );
         g.dessine(
             &self.verre,
