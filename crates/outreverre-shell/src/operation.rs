@@ -1,12 +1,19 @@
 //! Une opération sur le disque, vue de la fenêtre, et de quoi l'annuler.
 
 use std::{
-    io::{self, Write as _},
+    fs::File,
+    io::{self, Read, Write as _},
+    os::windows::io::OwnedHandle,
     path::{Path, PathBuf},
-    process::{ChildStdin, Command, Stdio},
+    process::{Command, Stdio},
 };
 
-use outreverre_ipc::travail::{Consigne, Fin, Suite, Travail};
+use outreverre_ipc::{
+    ecrit_texte,
+    travail::{Consigne, Fin, Suite, Travail},
+};
+
+use crate::eleve;
 
 /// Le programme de travail, à côté du programme en cours.
 #[must_use]
@@ -19,12 +26,12 @@ pub fn programme() -> PathBuf {
 /// Une opération lancée. La lâcher ne l'arrête pas : elle finit seule, sans rien remplacer.
 #[derive(Debug)]
 pub struct Operation {
-    vers: ChildStdin,
+    vers: File,
 }
 
 impl Operation {
-    /// Lance un travail. `previens` reçoit chaque nouvelle depuis un autre fil ; après
-    /// [`Suite::Fin`] ou [`Suite::Refus`], il n'y en a plus.
+    /// Lance un travail. `previens` reçoit chaque nouvelle depuis un autre fil, jusqu'à la
+    /// [dernière](Suite::derniere).
     ///
     /// # Errors
     /// Le programme ne démarre pas. Rien n'a été fait.
@@ -32,7 +39,7 @@ impl Operation {
         programme: &Path,
         journaux: &Path,
         travail: &Travail,
-        mut previens: impl FnMut(Suite) + Send + 'static,
+        previens: impl FnMut(Suite) + Send + 'static,
     ) -> io::Result<Self> {
         let mut e = Command::new(programme)
             .arg(journaux)
@@ -40,9 +47,42 @@ impl Operation {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()?;
-        let (Some(mut vers), Some(mut de)) = (e.stdin.take(), e.stdout.take()) else {
+        let (Some(vers), Some(de)) = (e.stdin.take(), e.stdout.take()) else {
             return Err(io::ErrorKind::BrokenPipe.into());
         };
+        let vers = OwnedHandle::from(vers).into();
+        Self::suit(de, vers, travail, previens, move || {
+            let _ = e.wait();
+        })
+    }
+
+    /// Comme [`Self::lance`], avec les droits d'administrateur : Windows demande l'accord de
+    /// l'utilisateur, devant `fenetre`. Sans `eleve`, avec les droits ordinaires, pour les essais.
+    ///
+    /// # Errors
+    /// L'utilisateur refuse, ou le programme ne démarre pas. Rien n'a été fait.
+    pub fn lance_eleve(
+        programme: &Path,
+        journaux: &Path,
+        travail: &Travail,
+        eleve: bool,
+        fenetre: Option<isize>,
+        previens: impl FnMut(Suite) + Send + 'static,
+    ) -> io::Result<Self> {
+        let journaux = journaux.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+        let mut r = eleve::lance(programme, eleve, fenetre)?;
+        ecrit_texte(&mut r.vers, journaux)?;
+        let (de, vers) = (r.de.try_clone()?, r.vers.try_clone()?);
+        Self::suit(de, vers, travail, previens, move || r.attend_la_fin())
+    }
+
+    fn suit(
+        mut de: impl Read + Send + 'static,
+        mut vers: File,
+        travail: &Travail,
+        mut previens: impl FnMut(Suite) + Send + 'static,
+        attend: impl FnOnce() + Send + 'static,
+    ) -> io::Result<Self> {
         // Un message coupé est refusé en face : rien ne commence.
         travail.ecrit(&mut vers)?;
         std::thread::spawn(move || {
@@ -54,11 +94,10 @@ impl Operation {
                             .into(),
                     )
                 });
-                let fin = matches!(s, Suite::Fin(_) | Suite::Refus(_));
+                let fin = s.derniere();
                 previens(s);
                 if fin {
-                    let _ = e.wait();
-                    return;
+                    return attend();
                 }
             }
         });

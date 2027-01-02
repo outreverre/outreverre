@@ -5,7 +5,7 @@
 
 use std::io::{self, Read, Write};
 
-use crate::{ecrit_texte, faux, lis, lit_texte};
+use crate::{Jete, ecrit_texte, faux, lis, lit_texte};
 
 /// Bien plus qu'une sélection réelle : au-delà, le message est faux.
 const ELEMENTS_MAX: u32 = 1 << 22;
@@ -39,6 +39,10 @@ pub enum Travail {
     Reprend,
     /// Laisse en l'état ce qu'une coupure a laissé.
     Oublie,
+    /// Finit l'opération cédée qui porte cet identifiant.
+    Poursuit(String),
+    /// Met à la Corbeille. Seulement quand il y faut des droits : sinon la fenêtre s'en charge.
+    Jette(Vec<String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +62,8 @@ pub enum Reponse {
     LesDeux,
     Reessaie,
     Passe,
+    /// Laisse la place à un programme qui a les droits d'administrateur.
+    Cede,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +93,10 @@ pub enum Suite {
     Fin(Fin),
     /// Rien n'a été fait.
     Refus(String),
+    /// Ce qui reste à faire, avec les droits d'administrateur.
+    Cede(Travail),
+    /// Le sort de chaque élément, dans l'ordre.
+    Jetes(Vec<Jete>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -186,6 +196,14 @@ impl Travail {
             }
             Self::Reprend => t.push(7),
             Self::Oublie => t.push(8),
+            Self::Poursuit(id) => {
+                t.push(9);
+                ecrit_texte(&mut t, id)?;
+            }
+            Self::Jette(v) => {
+                t.push(10);
+                textes(&mut t, v)?;
+            }
         }
         envoie(w, &t)
     }
@@ -231,6 +249,8 @@ impl Travail {
             [6] => Self::Annule(lit_texte(r)?),
             [7] => Self::Reprend,
             [8] => Self::Oublie,
+            [9] => Self::Poursuit(lit_texte(r)?),
+            [10] => Self::Jette(lit_liste(r)?),
             _ => return Err(faux("travail inconnu")),
         })
     }
@@ -267,12 +287,22 @@ impl Consigne {
             3 => reponse(Reponse::LesDeux),
             4 => reponse(Reponse::Reessaie),
             5 => reponse(Reponse::Passe),
+            6 => reponse(Reponse::Cede),
             _ => return Err(faux("consigne inconnue")),
         })
     }
 }
 
 impl Suite {
+    /// Le programme n'en dira pas plus.
+    #[must_use]
+    pub fn derniere(&self) -> bool {
+        matches!(
+            self,
+            Self::Fin(_) | Self::Refus(_) | Self::Cede(_) | Self::Jetes(_)
+        )
+    }
+
     /// # Errors
     /// Si le tuyau est fermé, ou le message trop long.
     pub fn ecrit(&self, w: &mut impl Write) -> io::Result<()> {
@@ -314,6 +344,19 @@ impl Suite {
                 t.push(5);
                 ecrit_texte(&mut t, m)?;
             }
+            Self::Cede(x) => {
+                t.push(6);
+                x.ecrit(&mut t)?;
+            }
+            Self::Jetes(v) => {
+                t.push(7);
+                let n = u32::try_from(v.len()).unwrap_or(u32::MAX);
+                if n > ELEMENTS_MAX {
+                    return Err(faux("trop d'éléments"));
+                }
+                t.extend(n.to_le_bytes());
+                v.iter().try_for_each(|j| j.ecrit(&mut t))?;
+            }
         }
         envoie(w, &t)
     }
@@ -351,6 +394,14 @@ impl Suite {
                 a_jeter: lit_liste(r)?,
             }),
             [5] => Self::Refus(lit_texte(r)?),
+            [6] => Self::Cede(Travail::lit(r)?),
+            [7] => {
+                let n = u32::from_le_bytes(lis(r)?);
+                if n > ELEMENTS_MAX {
+                    return Err(faux("trop d'éléments"));
+                }
+                Self::Jetes((0..n).map(|_| Jete::lit(r)).collect::<io::Result<_>>()?)
+            }
             _ => return Err(faux("suite inconnue")),
         })
     }
@@ -388,6 +439,8 @@ mod tests {
             Travail::Annule("x".into()),
             Travail::Reprend,
             Travail::Oublie,
+            Travail::Poursuit("x".into()),
+            Travail::Jette(l()),
         ];
         let oui_non = [false, true];
         let consignes: Vec<_> = oui_non
@@ -398,6 +451,7 @@ mod tests {
                     Reponse::LesDeux,
                     Reponse::Reessaie,
                     Reponse::Passe,
+                    Reponse::Cede,
                 ]
                 .map(|choix| Consigne::Reponse {
                     choix,
@@ -437,6 +491,12 @@ mod tests {
                 remplaces: 4,
             }),
             Suite::Refus("r".into()),
+            Suite::Cede(Travail::Supprime(l())),
+            Suite::Jetes(vec![
+                Jete::Corbeille("c".into()),
+                Jete::SansCorbeille,
+                Jete::Erreur(-1),
+            ]),
         ];
         travaux.iter().for_each(|x| x.ecrit(&mut t).unwrap());
         consignes.iter().for_each(|x| x.ecrit(&mut t).unwrap());

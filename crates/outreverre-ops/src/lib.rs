@@ -33,4 +33,4 @@ pub use renomme::{renomme, verifie};
 #[cfg(windows)]
 pub use moteur::{Bilan, Choix, Conflit, Controle, Echec, Reaction, Reglages, Suivi, execute};
 #[cfg(windows)]
-pub use reprise::{Interrompue, interrompues};
+pub use reprise::{Interrompue, interrompue, interrompues};

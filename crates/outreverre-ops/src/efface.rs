@@ -62,6 +62,12 @@ pub fn supprime(
                 match suivi.echec(&e) {
                     Reaction::Reessaie => pile.push((p, vide)),
                     Reaction::Passe => b.echecs.push(e),
+                    // Rien à reprendre ici : ce qui existe encore reste à supprimer.
+                    Reaction::Cede => {
+                        b.arretee = true;
+                        b.cedee = true;
+                        break;
+                    }
                     Reaction::Arrete => {
                         b.echecs.push(e);
                         b.arretee = true;

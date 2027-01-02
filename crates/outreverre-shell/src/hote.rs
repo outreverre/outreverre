@@ -14,13 +14,17 @@ pub use outreverre_ipc::Jete;
 use outreverre_ipc::{DemandeFond, Element, Fond, Lecture, ecrit_texte};
 use windows::{
     Win32::{
-        Foundation::{E_FAIL, ERROR_CANCELLED, HANDLE},
+        Foundation::{E_ACCESSDENIED, E_FAIL, ERROR_CANCELLED, HANDLE},
         System::JobObjects::{
             AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
             SetInformationJobObject,
         },
         System::Threading::BELOW_NORMAL_PRIORITY_CLASS,
+        UI::Shell::{
+            COPYENGINE_E_ACCESS_DENIED_DEST, COPYENGINE_E_ACCESS_DENIED_SRC,
+            COPYENGINE_E_REQUIRES_ELEVATION,
+        },
     },
     core::{Error, HRESULT, PCWSTR},
 };
@@ -280,6 +284,18 @@ pub fn jette(programme: &Path, chemins: &[PathBuf]) -> Result<Vec<Jete>, String>
     drop(vers);
     let _ = e.wait();
     Ok(v)
+}
+
+/// Ce refus de la Corbeille passerait-il avec les droits d'administrateur ?
+#[must_use]
+pub fn faute_de_droits(code: i32) -> bool {
+    [
+        E_ACCESSDENIED,
+        COPYENGINE_E_ACCESS_DENIED_SRC,
+        COPYENGINE_E_ACCESS_DENIED_DEST,
+        COPYENGINE_E_REQUIRES_ELEVATION,
+    ]
+    .contains(&HRESULT(code))
 }
 
 /// Ouvre un élément du Shell avec son application.

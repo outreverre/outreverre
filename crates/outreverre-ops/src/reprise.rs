@@ -54,6 +54,15 @@ pub fn interrompues(journaux: &Path) -> io::Result<Vec<Interrompue>> {
     Ok(v)
 }
 
+/// L'opération coupée qui porte cet identifiant. Rien si elle est finie.
+///
+/// # Errors
+/// Son journal n'existe pas, ou quelqu'un la fait en ce moment.
+pub fn interrompue(journaux: &Path, id: &str) -> io::Result<Option<Interrompue>> {
+    let p = journaux.join(format!("{id}.jnl"));
+    Interrompue::lit(Journal::seul(&mut OpenOptions::new()).open(p)?)
+}
+
 impl Interrompue {
     fn lit(mut f: File) -> io::Result<Option<Self>> {
         let mut t = Vec::new();
