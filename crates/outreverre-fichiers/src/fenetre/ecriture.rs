@@ -244,6 +244,8 @@ struct Cours {
     presse: Option<u32>,
     /// Ce que l'historique a donné à défaire, à lui rendre si rien ne commence.
     pris: Option<Fait>,
+    /// Un seul geste : rien à passer, pas de question suivante.
+    seul: bool,
     /// Ce que le programme de travail met lui-même à la Corbeille.
     jette: Vec<PathBuf>,
 }
@@ -427,11 +429,12 @@ impl Ecriture {
                 message,
                 droits,
             } => {
-                let mut choix = vec![
-                    ("Réessayer", Action::Repond(n, Reponse::Reessaie)),
-                    passe,
-                    arrete,
-                ];
+                let mut choix = vec![("Réessayer", Action::Repond(n, Reponse::Reessaie))];
+                if c.seul {
+                    choix.push(("Annuler", Action::Arrete(n)));
+                } else {
+                    choix.extend([passe, arrete]);
+                }
                 if *droits {
                     choix.insert(0, (EN_ADMINISTRATEUR, Action::Repond(n, Reponse::Cede)));
                 }
@@ -440,7 +443,7 @@ impl Ecriture {
                     detail: chemin.clone(),
                     choix,
                     sur: 0,
-                    repetable: true,
+                    repetable: !c.seul,
                 }
             }
         })
@@ -561,6 +564,7 @@ impl Fenetre {
             debut: Instant::now(),
             presse: None,
             pris,
+            seul: false,
             jette: Vec::new(),
         });
         // Une opération muette doit quand même se montrer si elle dure.
@@ -688,9 +692,16 @@ impl Fenetre {
         });
     }
 
+    fn d_un_seul_geste(&mut self, n: u64) {
+        if let Some(c) = self.ecriture.un(n) {
+            c.seul = true;
+        }
+    }
+
     pub(super) fn cree_un_dossier(&mut self, cx: &mut Context<'_, Self>) {
         let Some(ici) = self.ici() else { return };
         let n = self.commence("Nouveau dossier".into(), Origine::Neuve, None, cx);
+        self.d_un_seul_geste(n);
         self.travaille(n, move || {
             Ok(Some(Travail::CreeDossier {
                 parent: texte(ici)?,
@@ -743,6 +754,7 @@ impl Fenetre {
         let p = chemin(self.o.lieux.actuel(), &e);
         let titre = format!("« {} » devient « {nom} »", e.nom);
         let n = self.commence(titre, Origine::Neuve, None, cx);
+        self.d_un_seul_geste(n);
         self.travaille(n, move || {
             Ok(Some(Travail::Renomme(vec![(texte(p)?, nom)])))
         });
