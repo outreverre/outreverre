@@ -1828,6 +1828,7 @@ impl Render for Fenetre {
             .text_size(px(13.0))
             .text_color(theme::clair())
             .on_key_down(cx.listener(Self::touche_generale))
+            .on_drag_move(cx.listener(Self::sort_peut_etre))
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
                 cx.listener(|f, _, _, cx| {
@@ -1935,6 +1936,12 @@ impl Render for Fenetre {
                                         let ici = f.o.lieux.actuel().clone();
                                         f.recueille(t, &ici, window, cx);
                                     }))
+                                    .on_drop(cx.listener(
+                                        |f, p: &gpui::ExternalPaths, window, cx| {
+                                            let ici = f.o.lieux.actuel().clone();
+                                            f.recueille_du_dehors(p, &ici, window, cx);
+                                        },
+                                    ))
                                     .child(
                                         uniform_list(
                                             "liste",

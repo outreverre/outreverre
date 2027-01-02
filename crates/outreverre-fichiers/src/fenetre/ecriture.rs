@@ -15,6 +15,7 @@ use outreverre_ipc::{
     travail::{Consigne, Fin, Reponse, Suite, Travail},
 };
 use outreverre_shell::{
+    glisser,
     operation::{self, Fait, Historique, Operation, Origine, a_retenir},
     presse::{self, Fichiers},
 };
@@ -25,7 +26,10 @@ use super::{
     PathBuf, Pixels, Render, ScrollStrategy, Stateful, StatefulInteractiveElement as _,
     Styled as _, Window, ailleurs, chemin, div, hote, milliers, px, taille_lisible, theme,
 };
-use gpui::{AppContext as _, Point, prelude::FluentBuilder as _, relative};
+use gpui::{
+    AppContext as _, DragMoveEvent, ExternalPaths, MouseButton, Point, prelude::FluentBuilder as _,
+    relative,
+};
 
 /// En deçà, une opération finit avant qu'on ait le temps de lire son avancement.
 const DISCRET: Duration = Duration::from_millis(400);
@@ -47,6 +51,8 @@ pub(crate) enum Ecrit {
     Jetes(u64, Vec<PathBuf>, Result<Vec<Jete>, String>),
     /// Sortis de la Corbeille, et ceux qui n'ont pas pu l'être.
     Rendus(u64, Vec<PathBuf>, Vec<(PathBuf, PathBuf)>, Option<String>),
+    /// Un glisser vers un autre programme n'a pas pu se faire.
+    GlisseRate(String),
     /// Opérations qu'une coupure a laissées au milieu.
     Coupees(usize),
 }
@@ -842,6 +848,9 @@ impl Fenetre {
             Ecrit::Pose(Err(m)) | Ecrit::Presse(Err(m), _) => {
                 self.o.message = Some(format!("Le presse-papiers ne répond pas : {m}"));
             }
+            Ecrit::GlisseRate(m) => {
+                self.o.message = Some(format!("Windows n'a pas pu glisser ces fichiers : {m}"));
+            }
             Ecrit::PresseChangee => self.ecriture.coupes = None,
             Ecrit::Jetes(n, v, r) => self.apprend_les_jetes(n, v, r),
             Ecrit::Rendus(n, rendus, restes, message) => {
@@ -1198,12 +1207,19 @@ impl Fenetre {
         if !e.est_dossier() {
             return d;
         }
-        d.can_drop(move |t, _, _| t.downcast_ref::<Traine>().is_some_and(|t| t.id != id))
+        d.can_drop(move |t, _, _| t.downcast_ref::<Traine>().is_none_or(|t| t.id != id))
             .drag_over::<Traine>(|s, _, _, _| s.bg(theme::choisi()))
             .on_drop(cx.listener(move |f, t: &Traine, window, cx| {
                 let cible = f.o.vue.liste.rang(id).and_then(|r| f.cible(r));
                 if let Some(Cible::Lieu(l)) = cible {
                     f.recueille(t, &l, window, cx);
+                }
+            }))
+            .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(theme::choisi()))
+            .on_drop(cx.listener(move |f, p: &ExternalPaths, window, cx| {
+                let cible = f.o.vue.liste.rang(id).and_then(|r| f.cible(r));
+                if let Some(Cible::Lieu(l)) = cible {
+                    f.recueille_du_dehors(p, &l, window, cx);
                 }
             }))
     }
@@ -1217,8 +1233,66 @@ impl Fenetre {
         if !matches!(l, Lieu::Dossier(_)) {
             return d;
         }
+        let meme = l.clone();
         d.drag_over::<Traine>(|s, _, _, _| s.bg(theme::choisi()))
             .on_drop(cx.listener(move |f, t: &Traine, window, cx| f.recueille(t, &l, window, cx)))
+            .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(theme::choisi()))
+            .on_drop(cx.listener(move |f, p: &ExternalPaths, window, cx| {
+                f.recueille_du_dehors(p, &meme, window, cx);
+            }))
+    }
+
+    /// Reçoit des fichiers d'un autre programme. Son curseur annonce toujours une copie : on copie,
+    /// et seule Maj déplace.
+    pub(super) fn recueille_du_dehors(
+        &mut self,
+        p: &ExternalPaths,
+        vers: &Lieu,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Lieu::Dossier(vers) = vers else {
+            self.o.message = Some("Ce lieu ne peut pas recevoir de fichiers".into());
+            return cx.notify();
+        };
+        // Un chemin relatif ne dit pas de quel dossier il part.
+        let v: Vec<_> = p
+            .paths()
+            .iter()
+            .filter(|p| p.is_absolute())
+            .cloned()
+            .collect();
+        if v.is_empty() {
+            return;
+        }
+        window.focus(&self.focus, cx);
+        self.transporte(Cibles::Chemins(v), vers.clone(), glisser::maj(), None, cx);
+        cx.notify();
+    }
+
+    /// Hors de la fenêtre, ou sur une autre qui la couvre, le geste passe à Windows.
+    pub(super) fn sort_peut_etre(
+        &mut self,
+        e: &DragMoveEvent<Traine>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if e.event.pressed_button != Some(MouseButton::Left)
+            || !crate::verre::poignee(window).is_some_and(glisser::sur_une_autre)
+        {
+            return;
+        }
+        let Some(lot) = self.ecriture.traine.take() else {
+            return;
+        };
+        cx.stop_active_drag(window);
+        let fil = glisser::ce_fil();
+        ailleurs(&self.envoi, move || {
+            let r = glisser::emporte(&lot.chemins(), fil);
+            r.err()
+                .map(|e| Nouvelle::Ecrit(Ecrit::GlisseRate(e.message())))
+        });
+        cx.notify();
     }
 
     /// Reçoit ce que la souris lâche. Ctrl copie, Maj déplace ; sinon, même disque : on déplace.

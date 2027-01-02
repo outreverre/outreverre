@@ -8,7 +8,9 @@
 
 use std::{fs, path::Path};
 
-use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
+use gpui::{
+    Entity, FileDropEvent, Modifiers, MouseButton, TestAppContext, VisualTestContext, point,
+};
 
 use super::*;
 use crate::fenetre::{
@@ -222,6 +224,38 @@ fn prendre_et_lacher(cx: &mut TestAppContext) {
     f.read_with(cx, |f, _| {
         assert!(f.o.vue.liste.len() == 6 && f.o.message.is_none());
     });
+}
+
+#[gpui::test]
+fn recevoir_d_un_autre_programme(cx: &mut TestAppContext) {
+    let b = Banc::new("recevoir");
+    let (f, cx) = ouvre(&b, cx);
+    let dehors = Banc::new("dehors");
+    let depose = |cx: &mut VisualTestContext, ou: Point<Pixels>| {
+        let v = [dehors.0.join("alpha.txt"), "relatif.txt".into()];
+        let paths = ExternalPaths(v.into_iter().collect());
+        cx.simulate_event(FileDropEvent::Entered {
+            position: ou,
+            paths,
+        });
+        cx.simulate_event(FileDropEvent::Pending { position: ou });
+        cx.simulate_event(FileDropEvent::Submit { position: ou });
+    };
+    // Sur un dossier de la liste, puis ailleurs dans la liste.
+    cx.run_until_parked();
+    let beta = f.read_with(cx, |f, _| place(f, "Beta"));
+    depose(cx, beta);
+    attend(&f, cx, "dans le dossier", |f| {
+        fini(f) && b.0.join("Beta\\alpha.txt").exists()
+    });
+    fs::write(dehors.0.join("alpha.txt"), "dehors").unwrap();
+    let charlie = f.read_with(cx, |f, _| place(f, "Charlie.txt"));
+    depose(cx, charlie);
+    attend(&f, cx, "question", |f| f.ecriture.boite().is_some());
+    cx.simulate_keystrokes("enter");
+    attend(&f, cx, "ici", |f| a(f, "alpha (2).txt") && fini(f));
+    // C'est une copie : l'autre programme garde les siens.
+    assert!(dehors.0.join("alpha.txt").exists());
 }
 
 #[gpui::test]

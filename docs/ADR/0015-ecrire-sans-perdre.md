@@ -20,6 +20,8 @@
 - **Les questions et l'avancement se montrent sous la liste**, jamais par-dessus : on peut continuer à parcourir. Une opération de moins de 0,4 s ne montre rien.
 - **L'historique appartient à une fenêtre.** Une annulation attend la fin de la précédente, et se refuse pendant une opération neuve.
 - **Lâcher sur le même disque déplace, ailleurs copie.** Ctrl copie, Maj déplace, comme l'Explorateur.
+- **Venus d'un autre programme, les fichiers se copient**, même sur un seul disque : GPUI n'annonce que « copie » à l'autre programme et à son curseur. Maj déplace.
+- **Partis vers un autre programme, celui-ci fait le travail.** S'il nous laisse le soin d'effacer les originaux, nous ne le faisons pas : une copie de trop plutôt qu'une de moins. Windows mène ce geste dans une boucle, sur un fil à part relié à la souris de la fenêtre.
 - **Les essais qui effacent demandent un disque jetable**, désigné par `OUTREVERRE_JETABLE`. Sans cette variable, ils ne font rien : sur un poste de travail, leur réussite ne prouve donc rien.
 
 ## Ce qui est démontré
@@ -39,7 +41,7 @@
 - Deux noms d'un même fichier (liens physiques) deviennent deux fichiers.
 - Le propriétaire n'est pas conservé. Un volume FAT n'a ni droits ni flux secondaires, et cette perte n'est pas encore annoncée.
 - Pendant la copie, le fichier temporaire porte un court moment les droits hérités du dossier d'arrivée.
-- Glisser depuis ou vers un autre programme, renommer en série, et agir avec les droits d'administrateur.
+- Recevoir des fichiers qui n'existent pas encore sur le disque (pièce jointe, archive), renommer en série, et agir avec les droits d'administrateur.
 - Les vieux journaux ne sont pas encore effacés.
 - Le refus d'effacer là où la Corbeille n'existe pas n'a pas été essayé : la machine d'essai n'a pas de partage réseau.
 - Une vraie panne de courant peut aussi vider le cache du disque lui-même. Une machine virtuelle éteinte ne reproduit pas ce cas.
