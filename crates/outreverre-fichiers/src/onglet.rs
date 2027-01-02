@@ -13,6 +13,7 @@ use outreverre_shell::{
 
 use crate::{
     colonnes::{self, Genre, Valeurs},
+    fenetre::ecriture::Ecrit,
     icones::{Cle, Recue},
     verre,
 };
@@ -39,6 +40,8 @@ pub(crate) enum Nouvelle {
     Redessine,
     /// Extension, et nom que Windows donne à ce type.
     Types(Vec<(String, Option<String>)>),
+    /// Ce que devient une écriture sur le disque.
+    Ecrit(Ecrit),
 }
 
 /// Un dossier du volet de gauche.
@@ -169,6 +172,8 @@ pub(crate) struct Onglet {
     pub(crate) selection: Selection,
     /// Élément à choisir dès qu'il apparaît : le dossier d'où l'on remonte.
     pub(crate) attendu: Option<String>,
+    /// Élément créé à l'instant, à nommer dès qu'il apparaît.
+    pub(crate) cree: Option<(String, Instant)>,
     pub(crate) tri: Tri,
     pub(crate) caches: bool,
     pub(crate) filtre: String,
@@ -196,6 +201,7 @@ impl Onglet {
             genre: Genre::default(),
             selection: Selection::default(),
             attendu: None,
+            cree: None,
             tri: s.tri,
             caches,
             filtre: String::new(),
@@ -342,6 +348,7 @@ impl Onglet {
         self.dossier = None;
         self.selection = Selection::default();
         self.filtre.clear();
+        self.cree = None;
         self.message = None;
         self.frappe.0.clear();
         self.vue = vue_vide();
