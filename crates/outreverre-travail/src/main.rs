@@ -10,12 +10,30 @@ mod travail;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
-    let Some(journaux) = std::env::args_os().nth(1) else {
+    use std::{io, process::ExitCode};
+
+    let mut args = std::env::args_os().skip(1);
+    let Some(premier) = args.next() else {
         eprintln!("Usage : outreverre-travail <dossier des journaux>");
-        return std::process::ExitCode::FAILURE;
+        return ExitCode::FAILURE;
     };
-    travail::sert(journaux.into());
-    std::process::ExitCode::SUCCESS
+    if premier != outreverre_shell::eleve::RELIE {
+        travail::sert(premier.into(), io::stdin(), io::stdout(), false);
+        return ExitCode::SUCCESS;
+    }
+    // Avec les droits d'administrateur : une seule opération, pour celui qui nous a lancés.
+    let relie = || {
+        let nom = args.next()?.into_string().ok()?;
+        let lanceur = args.next()?.to_str()?.parse().ok()?;
+        let (mut de, vers) = outreverre_shell::eleve::rejoint(&nom, lanceur).ok()?;
+        let journaux = outreverre_ipc::lit_texte(&mut de).ok()?;
+        Some((journaux, de, vers))
+    };
+    let Some((journaux, de, vers)) = { relie }() else {
+        return ExitCode::FAILURE;
+    };
+    travail::sert(journaux.into(), de, vers, true);
+    ExitCode::SUCCESS
 }
 
 #[cfg(not(windows))]

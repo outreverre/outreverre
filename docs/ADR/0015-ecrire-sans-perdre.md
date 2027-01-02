@@ -41,7 +41,7 @@
 - Deux noms d'un même fichier (liens physiques) deviennent deux fichiers.
 - Le propriétaire n'est pas conservé. Un volume FAT n'a ni droits ni flux secondaires, et cette perte n'est pas encore annoncée.
 - Pendant la copie, le fichier temporaire porte un court moment les droits hérités du dossier d'arrivée.
-- Recevoir des fichiers qui n'existent pas encore sur le disque (pièce jointe, archive), renommer en série, et agir avec les droits d'administrateur.
+- Recevoir des fichiers qui n'existent pas encore sur le disque (pièce jointe, archive), et renommer en série.
 - Les vieux journaux ne sont pas encore effacés.
 - Le refus d'effacer là où la Corbeille n'existe pas n'a pas été essayé : la machine d'essai n'a pas de partage réseau.
 - Une vraie panne de courant peut aussi vider le cache du disque lui-même. Une machine virtuelle éteinte ne reproduit pas ce cas.

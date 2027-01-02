@@ -3578,6 +3578,7 @@ version = "0.0.0"
 dependencies = [
  "outreverre-ipc",
  "outreverre-ops",
+ "outreverre-shell",
 ]
 
 [[package]]

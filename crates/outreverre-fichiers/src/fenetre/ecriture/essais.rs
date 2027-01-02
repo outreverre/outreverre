@@ -258,6 +258,59 @@ fn recevoir_d_un_autre_programme(cx: &mut TestAppContext) {
     assert!(dehors.0.join("alpha.txt").exists());
 }
 
+/// Interdit d'écrire dans ce dossier, même à un administrateur, ou le permet de nouveau.
+fn interdit(d: &Path, oui: bool) {
+    let mut c = std::process::Command::new("icacls");
+    c.arg(d);
+    if oui {
+        c.args(["/deny", "*S-1-1-0:(WD,AD)"]);
+    } else {
+        c.args(["/remove:d", "*S-1-1-0"]);
+    }
+    assert!(c.output().unwrap().status.success());
+}
+
+/// Sur un serveur jetable, Windows donne vraiment les droits, sans rien demander. Ailleurs, le même
+/// programme repart avec les droits ordinaires.
+#[gpui::test]
+fn continuer_en_administrateur(cx: &mut TestAppContext) {
+    let b = Banc::new("droits");
+    let (f, cx) = ouvre(&b, cx);
+    let beta = b.0.join("Beta");
+    let premier = |f: &Fenetre| f.ecriture.boite().map(|b| b.choix.first().unwrap().0);
+    let propose = move |f: &Fenetre| premier(f) == Some(EN_ADMINISTRATEUR);
+    interdit(&beta, true);
+    f.update(cx, |f, _| f.ecriture.atelier.accord = Accord::Refuse);
+    glisse(&f, cx, "alpha.txt", "Beta", Modifiers::control());
+    attend(&f, cx, "droits proposés", propose);
+    // L'accord refusé à Windows, la question revient au lieu de se perdre.
+    cx.simulate_keystrokes("enter");
+    f.read_with(cx, |f, _| assert!(f.ecriture.boite().is_none()));
+    attend(&f, cx, "question revenue", propose);
+    interdit(&beta, false);
+    f.update(cx, |f, _| {
+        if std::env::var_os("OUTREVERRE_JETABLE").is_some() {
+            f.ecriture.atelier.accord = Accord::Demande;
+        } else {
+            f.ecriture.atelier.accord = Accord::Suppose;
+        }
+    });
+    cx.simulate_keystrokes("enter");
+    attend(&f, cx, "copié avec des droits", |f| {
+        fini(f) && beta.join("alpha.txt").exists()
+    });
+    f.read_with(cx, |f, _| {
+        assert_eq!(f.o.message, None);
+        assert!(f.peut_defaire(Origine::Annulation));
+    });
+    assert!(b.0.join("alpha.txt").exists());
+    assert!(
+        outreverre_ops::interrompues(&b.journaux())
+            .unwrap()
+            .is_empty()
+    );
+}
+
 #[gpui::test]
 fn supprimer_pour_de_bon_demande(cx: &mut TestAppContext) {
     let b = Banc::new("definitif");

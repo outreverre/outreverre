@@ -15,7 +15,7 @@ use outreverre_ipc::{
     travail::{Consigne, Fin, Reponse, Suite, Travail},
 };
 use outreverre_shell::{
-    glisser,
+    eleve, glisser,
     operation::{self, Fait, Historique, Operation, Origine, a_retenir},
     presse::{self, Fichiers},
 };
@@ -35,6 +35,9 @@ use gpui::{
 const DISCRET: Duration = Duration::from_millis(400);
 /// Un élément créé qui n'est toujours pas dans la liste n'y viendra plus : un filtre le cache.
 const PATIENCE: Duration = Duration::from_secs(5);
+
+/// Ne perd rien : Windows demande encore l'accord.
+const EN_ADMINISTRATEUR: &str = "Continuer en administrateur";
 
 /// Ce que les fils d'écriture rapportent. Le numéro est celui de l'opération.
 pub(crate) enum Ecrit {
@@ -63,6 +66,18 @@ pub(super) struct Atelier {
     pub(super) travail: PathBuf,
     pub(super) hote: PathBuf,
     pub(super) journaux: PathBuf,
+    pub(super) accord: Accord,
+}
+
+/// Comment s'obtiennent les droits d'administrateur. Un essai n'a personne pour répondre à Windows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Accord {
+    Demande,
+    /// Même chemin, avec les droits ordinaires.
+    #[cfg(test)]
+    Suppose,
+    #[cfg(test)]
+    Refuse,
 }
 
 impl Atelier {
@@ -73,6 +88,7 @@ impl Atelier {
             travail: operation::programme(),
             hote: hote::programme(),
             journaux: base.with_file_name("journaux"),
+            accord: Accord::Demande,
         }
     }
 
@@ -90,6 +106,7 @@ impl Atelier {
             travail: haut(operation::programme()),
             hote: haut(hote::programme()),
             journaux: std::env::temp_dir().join(nom),
+            accord: Accord::Suppose,
         }
     }
 }
@@ -227,6 +244,10 @@ struct Cours {
     presse: Option<u32>,
     /// Ce que l'historique a donné à défaire, à lui rendre si rien ne commence.
     pris: Option<Fait>,
+    /// Un seul geste : rien à passer, pas de question suivante.
+    seul: bool,
+    /// Ce que le programme de travail met lui-même à la Corbeille.
+    jette: Vec<PathBuf>,
 }
 
 impl Cours {
@@ -246,6 +267,8 @@ enum Demande {
         refuses: bool,
     },
     Reprise(usize),
+    /// Mettre ces éléments à la Corbeille demande des droits.
+    Droits(Vec<PathBuf>, Origine),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,6 +280,7 @@ enum Action {
     Renonce,
     Reprend,
     Oublie,
+    JetteAvecDroits,
     PourTous,
 }
 
@@ -359,6 +383,19 @@ impl Ecriture {
                     sur: 2,
                     repetable: false,
                 },
+                Demande::Droits(v, _) => Boite {
+                    titre: format!(
+                        "Mettre {} à la Corbeille demande les droits d'administrateur",
+                        Cibles::Chemins(v.clone()).nom()
+                    ),
+                    detail: "Windows demandera votre accord.".into(),
+                    choix: vec![
+                        (EN_ADMINISTRATEUR, Action::JetteAvecDroits),
+                        ("Annuler", Action::Renonce),
+                    ],
+                    sur: 0,
+                    repetable: false,
+                },
             });
         }
         let c = self.cours.iter().find(|c| c.question.is_some())?;
@@ -391,21 +428,24 @@ impl Ecriture {
                 chemin,
                 message,
                 droits,
-            } => Boite {
-                titre: format!("« {} » : {message}", nom(chemin)),
-                detail: if *droits {
-                    format!("{chemin}. Il faudrait des droits d'administrateur.")
+            } => {
+                let mut choix = vec![("Réessayer", Action::Repond(n, Reponse::Reessaie))];
+                if c.seul {
+                    choix.push(("Annuler", Action::Arrete(n)));
                 } else {
-                    chemin.clone()
-                },
-                choix: vec![
-                    ("Réessayer", Action::Repond(n, Reponse::Reessaie)),
-                    passe,
-                    arrete,
-                ],
-                sur: 0,
-                repetable: true,
-            },
+                    choix.extend([passe, arrete]);
+                }
+                if *droits {
+                    choix.insert(0, (EN_ADMINISTRATEUR, Action::Repond(n, Reponse::Cede)));
+                }
+                Boite {
+                    titre: format!("« {} » : {message}", nom(chemin)),
+                    detail: chemin.clone(),
+                    choix,
+                    sur: 0,
+                    repetable: !c.seul,
+                }
+            }
         })
     }
 }
@@ -524,6 +564,8 @@ impl Fenetre {
             debut: Instant::now(),
             presse: None,
             pris,
+            seul: false,
+            jette: Vec::new(),
         });
         // Une opération muette doit quand même se montrer si elle dure.
         cx.spawn(async move |f, cx| {
@@ -650,9 +692,16 @@ impl Fenetre {
         });
     }
 
+    fn d_un_seul_geste(&mut self, n: u64) {
+        if let Some(c) = self.ecriture.un(n) {
+            c.seul = true;
+        }
+    }
+
     pub(super) fn cree_un_dossier(&mut self, cx: &mut Context<'_, Self>) {
         let Some(ici) = self.ici() else { return };
         let n = self.commence("Nouveau dossier".into(), Origine::Neuve, None, cx);
+        self.d_un_seul_geste(n);
         self.travaille(n, move || {
             Ok(Some(Travail::CreeDossier {
                 parent: texte(ici)?,
@@ -705,6 +754,7 @@ impl Fenetre {
         let p = chemin(self.o.lieux.actuel(), &e);
         let titre = format!("« {} » devient « {nom} »", e.nom);
         let n = self.commence(titre, Origine::Neuve, None, cx);
+        self.d_un_seul_geste(n);
         self.travaille(n, move || {
             Ok(Some(Travail::Renomme(vec![(texte(p)?, nom)])))
         });
@@ -852,7 +902,7 @@ impl Fenetre {
                 self.o.message = Some(format!("Windows n'a pas pu glisser ces fichiers : {m}"));
             }
             Ecrit::PresseChangee => self.ecriture.coupes = None,
-            Ecrit::Jetes(n, v, r) => self.apprend_les_jetes(n, v, r),
+            Ecrit::Jetes(n, v, r) => self.apprend_les_jetes(n, v, r, false),
             Ecrit::Rendus(n, rendus, restes, message) => {
                 let Some(c) = self.ecriture.retire(n) else {
                     return;
@@ -919,6 +969,12 @@ impl Fenetre {
                 },
             ),
             Suite::Fin(f) => self.finit(n, f, window, cx),
+            Suite::Cede(t) => self.eleve(n, t, window),
+            Suite::Jetes(r) => {
+                let c = self.ecriture.un(n);
+                let v = c.map(|c| std::mem::take(&mut c.jette));
+                self.apprend_les_jetes(n, v.unwrap_or_default(), Ok(r), true);
+            }
             Suite::Refus(m) => {
                 // Une annulation refusée le serait encore : elle ne revient pas dans l'historique.
                 self.ecriture.retire(n);
@@ -926,6 +982,49 @@ impl Fenetre {
                 self.o.message = Some(m);
             }
         }
+    }
+
+    /// Confie ce travail au même programme, avec les droits d'administrateur, pour lui seul.
+    fn eleve(&mut self, n: u64, t: Travail, window: &Window) {
+        if let Some(c) = self.ecriture.un(n) {
+            c.operation = None;
+        }
+        let (a, envoi) = (self.ecriture.atelier.clone(), self.envoi.clone());
+        let ou = crate::verre::poignee(window);
+        ailleurs(&self.envoi, move || {
+            let suit = move |s| {
+                let _ = envoi.send_blocking(Nouvelle::Ecrit(Ecrit::Suite(n, s)));
+            };
+            let oui = a.accord == Accord::Demande;
+            let o = match a.accord {
+                #[cfg(test)]
+                Accord::Refuse => Err(io::Error::from_raw_os_error(1223)),
+                _ => Operation::lance_eleve(&a.travail, &a.journaux, &t, oui, ou, suit.clone()),
+            };
+            let e = match o {
+                Ok(o) => return Some(Nouvelle::Ecrit(Ecrit::Lancee(n, o))),
+                Err(e) => e,
+            };
+            if matches!(t, Travail::Jette(_)) {
+                return Some(Nouvelle::Ecrit(Ecrit::Rate(
+                    n,
+                    if eleve::renonce(&e) {
+                        "Sans les droits d'administrateur, rien n'a été jeté".into()
+                    } else {
+                        format!("Windows n'a pas pu donner les droits d'administrateur : {e}")
+                    },
+                )));
+            }
+            // Accord refusé : la question revient, pour passer l'élément ou tout arrêter.
+            let o = Operation::lance(&a.travail, &a.journaux, &t, suit);
+            Some(Nouvelle::Ecrit(match o {
+                Ok(o) => Ecrit::Lancee(n, o),
+                Err(e) => Ecrit::Rate(
+                    n,
+                    format!("Le programme qui écrit sur le disque n'a pas démarré : {e}"),
+                ),
+            }))
+        });
     }
 
     fn pose(&mut self, n: u64, q: Question) {
@@ -1012,7 +1111,14 @@ impl Fenetre {
         }
     }
 
-    fn apprend_les_jetes(&mut self, n: u64, v: Vec<PathBuf>, r: Result<Vec<Jete>, String>) {
+    /// `eleve` : ce sort est celui que donnent les droits d'administrateur.
+    fn apprend_les_jetes(
+        &mut self,
+        n: u64,
+        v: Vec<PathBuf>,
+        r: Result<Vec<Jete>, String>,
+        eleve: bool,
+    ) {
         let Some(c) = self.ecriture.retire(n) else {
             return;
         };
@@ -1040,6 +1146,17 @@ impl Fenetre {
                 .historique
                 .range(c.origine, Fait::Jetes(partis));
         }
+        // Une seule question à la fois : celle d'une suppression définitive passe avant.
+        if !eleve && refuses.is_empty() && self.ecriture.demande.is_none() {
+            let (droits, autres): (Vec<_>, Vec<_>) = rates
+                .into_iter()
+                .partition(|(_, code)| hote::faute_de_droits(*code));
+            rates = autres;
+            if !droits.is_empty() {
+                let v = droits.into_iter().map(|d| d.0).collect();
+                self.demande(Demande::Droits(v, c.origine));
+            }
+        }
         if let Some((p, code)) = rates.first() {
             let autres = match rates.len() {
                 1 => String::new(),
@@ -1061,7 +1178,7 @@ impl Fenetre {
 
     // Réponses
 
-    fn agit(&mut self, a: Action, cx: &mut Context<'_, Self>) {
+    fn agit(&mut self, a: Action, window: &Window, cx: &mut Context<'_, Self>) {
         let tous = self.ecriture.pour_tous;
         match a {
             Action::PourTous => {
@@ -1102,6 +1219,24 @@ impl Fenetre {
                     });
                 }
             }
+            Action::JetteAvecDroits => {
+                if let Some(Demande::Droits(v, origine)) = self.ecriture.demande.take() {
+                    let titre = format!("{} à la Corbeille", elements(v.len()));
+                    let n = self.commence(titre, origine, None, cx);
+                    match textes(v.clone()) {
+                        Ok(t) => {
+                            if let Some(c) = self.ecriture.un(n) {
+                                c.jette = v;
+                            }
+                            self.eleve(n, Travail::Jette(t), window);
+                        }
+                        Err(m) => {
+                            self.ecriture.retire(n);
+                            self.o.message = Some(m);
+                        }
+                    }
+                }
+            }
             Action::Reprend | Action::Oublie => {
                 self.ecriture.demande = None;
                 let n = self.commence("Reprise".into(), Origine::Neuve, None, cx);
@@ -1117,7 +1252,12 @@ impl Fenetre {
     }
 
     /// Répond à la question montrée. Rend faux si la touche ne la concerne pas.
-    fn touche_question(&mut self, e: &KeyDownEvent, cx: &mut Context<'_, Self>) -> bool {
+    fn touche_question(
+        &mut self,
+        e: &KeyDownEvent,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
         let m = e.keystroke.modifiers;
         let Some(b) = self.ecriture.boite().filter(|_| !m.control && !m.alt) else {
             return false;
@@ -1132,11 +1272,11 @@ impl Fenetre {
             "enter" | "space" if e.is_held => {}
             "enter" | "space" => {
                 let a = b.choix.get(ici).map_or(Action::PourTous, |c| c.1);
-                self.agit(a, cx);
+                self.agit(a, window, cx);
             }
             "escape" => {
                 if let Some(c) = b.choix.last() {
-                    self.agit(c.1, cx);
+                    self.agit(c.1, window, cx);
                 }
             }
             _ => return false,
@@ -1151,7 +1291,7 @@ impl Fenetre {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> bool {
-        if self.touche_question(e, cx) {
+        if self.touche_question(e, window, cx) {
             return true;
         }
         let m = e.keystroke.modifiers;
@@ -1372,7 +1512,7 @@ impl Fenetre {
             .when(vise, |d| d.bg(theme::choisi()))
             .child(texte)
             .on_click(cx.listener(move |f, _, window, cx| {
-                f.agit(a, cx);
+                f.agit(a, window, cx);
                 window.focus(&f.focus, cx);
                 cx.notify();
             }))

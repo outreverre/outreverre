@@ -152,7 +152,7 @@ Cette matrice dit ce que « 100 % fonctionnel » veut dire : toutes les lignes s
 | FIC-17 | Suppression définitive | P0 | 2 | `FileDispositionInfoEx`, sans suivre les jonctions | D | Jonction vers un dossier témoin : témoin intact | 🟡 |
 | FIC-18 | Annuler et rétablir | P0 | 2 | Journal d'`outreverre-ops` | D | Suites aléatoires d'opérations, puis retour à l'état initial | 🟡 |
 | FIC-19 | Conflits, pause, reprise, file | P0 | 2 | Modèle propre à Outreverre | D | Fichier verrouillé, disque plein, réseau coupé | 🟡 |
-| FIC-20 | Élévation par opération | P0 | 2 | Moniker d'élévation COM, processus auxiliaire | D | Copie dans `Program Files` ; UAC refusé | ⬜ |
+| FIC-20 | Élévation par opération | P0 | 2 | `ShellExecuteExW`, `runas`, processus auxiliaire | D | Copie dans `Program Files` ; UAC refusé | 🟡 |
 | FIC-21 | Presse-papiers et glisser-déposer | P0 | 2 | `IDataObject`, `CFSTR_*`, fichiers virtuels | D | Échanges avec l'Explorateur, une messagerie, une archive | 🟡 |
 | FIC-22 | Nouveau fichier ou dossier | P0 | 2 | Clés `ShellNew` | D | Modèles Office présents | 🟡 |
 | FIC-23 | Menus contextuels tiers classiques | P0 | 4 | `IContextMenu3`, dans l'hôte | D | 7-Zip, antivirus et extension défaillante | ⬜ |

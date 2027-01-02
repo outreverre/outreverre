@@ -55,7 +55,7 @@ fn suit(mut e: Child, mut f: impl FnMut(&Suite) -> Reponse) -> Suite {
             }
             .ecrit(&mut vers)
             .unwrap(),
-            Suite::Fin(_) | Suite::Refus(_) => {
+            Suite::Fin(_) | Suite::Refus(_) | Suite::Cede(_) | Suite::Jetes(_) => {
                 assert!(e.wait().unwrap().success());
                 return s;
             }
@@ -111,6 +111,63 @@ fn questions_et_annulation() {
     assert!(b.join("a\\n").exists());
     fin(suit(lance(&b, &Travail::Annule(f.id)), |s| panic!("{s:?}")));
     assert!(b.join("a\\f").exists());
+    fs::remove_dir_all(b).unwrap();
+}
+
+/// Interdit d'écrire dans ce dossier, même à un administrateur, ou le permet de nouveau.
+fn interdit(d: &Path, oui: bool) {
+    let mut c = Command::new("icacls");
+    c.arg(d);
+    if oui {
+        c.args(["/deny", "*S-1-1-0:(WD,AD)"]);
+    } else {
+        c.args(["/remove:d", "*S-1-1-0"]);
+    }
+    assert!(c.output().unwrap().status.success());
+}
+
+/// Ce qui manque de droits se cède en entier, et se finit ailleurs.
+#[test]
+fn ceder_puis_finir() {
+    let Some(b) = bac("cede") else { return };
+    let vers = b.join("b");
+    interdit(&vers, true);
+    let cede = |t: &Travail| {
+        let s = suit(lance(&b, t), |s| {
+            assert!(matches!(s, Suite::Echec { droits: true, .. }), "{s:?}");
+            Reponse::Cede
+        });
+        match s {
+            Suite::Cede(t) => t,
+            s => panic!("{s:?}"),
+        }
+    };
+    // Un fichier, pas un dossier : le serveur de GitHub a le privilège d'en créer malgré tout.
+    let fichier = Travail::CreeFichier {
+        parent: t(&vers),
+        nom: "n".into(),
+        contenu: Vec::new(),
+    };
+    assert_eq!(cede(&fichier), fichier);
+    let noms = Travail::Renomme(vec![(t(vers.join("f")), "x".into())]);
+    interdit(&vers, false);
+    fin(suit(lance(&b, &noms), |s| panic!("{s:?}")));
+    interdit(&vers, true);
+    let reste = cede(&Travail::Copie {
+        sources: vec![t(b.join("a\\f")), t(b.join("a\\g"))],
+        vers: t(&vers),
+    });
+    assert!(matches!(reste, Travail::Poursuit(_)), "{reste:?}");
+    assert!(!vers.join("f").exists() && !vers.join("g").exists());
+    // Toujours pas les droits : on peut encore céder, autant de fois qu'il faut.
+    assert_eq!(cede(&reste), reste);
+    interdit(&vers, false);
+    let f = fin(suit(lance(&b, &reste), |s| panic!("{s:?}")));
+    assert_eq!((f.faits, f.echecs), (2, 0), "{f:?}");
+    assert_eq!(fs::read(vers.join("g")).unwrap(), b"g");
+    // Une seule opération, donc une seule annulation.
+    let f = fin(suit(lance(&b, &Travail::Annule(f.id)), |s| panic!("{s:?}")));
+    assert_eq!(f.a_jeter.len(), 2, "{f:?}");
     fs::remove_dir_all(b).unwrap();
 }
 

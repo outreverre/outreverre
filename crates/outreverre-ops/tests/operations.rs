@@ -18,7 +18,7 @@ use std::{
 
 use outreverre_ops::{
     Annulation, Bilan, Choix, Conflit, Controle, Echec, Reaction, Reglages, Suivi, annule,
-    cree_dossier, cree_fichier, execute, interrompues,
+    cree_dossier, cree_fichier, execute, interrompue, interrompues,
     journal::{Genre, Note, Ordre, lit},
     renomme, supprime,
 };
@@ -500,6 +500,53 @@ fn un_fichier_occupe_ne_se_perd_pas() {
     assert_eq!(bilan.echecs.len(), 1, "{bilan:?}");
     drop(tenu);
     assert_eq!(fs::read(vers.join("a")).unwrap(), b"ancien");
+    sans_reste(&vers);
+}
+
+/// Céder à un programme qui a plus de droits, c'est une coupure choisie : la suite finit tout.
+#[test]
+fn ceder_puis_reprendre() {
+    if jetable().is_none() {
+        return;
+    }
+    let b = Bac::new("cede");
+    let (src, vers) = (b.dossier("src"), b.dossier("vers"));
+    for n in ["a", "b", "c"] {
+        fs::write(src.join(n), n).unwrap();
+    }
+    let avant = portrait(&src);
+    let r = b.reglages(true);
+    let mut s = Repond::new(Choix::Arrete);
+    s.reaction = Reaction::Cede;
+    let tenu = |p: &Path| OpenOptions::new().read(true).share_mode(0).open(p).unwrap();
+    let t = tenu(&src.join("b"));
+    let bilan = va(Genre::Deplacement, &[&src], &vers, &r, &mut s);
+    assert!(
+        bilan.cedee && bilan.arretee && bilan.echecs.is_empty(),
+        "{bilan:?}"
+    );
+    assert!(src.join("b").exists() && src.join("c").exists());
+    drop(t);
+    let i = interrompue(&r.journaux, &bilan.id).unwrap().unwrap();
+    let suite = i.reprend(&r, &mut s, &Controle::default()).unwrap();
+    assert!(!suite.cedee && suite.id == bilan.id, "{suite:?}");
+    assert!(!src.exists());
+    identiques(&portrait(&vers.join("src")), &avant);
+    assert!(interrompue(&r.journaux, &suite.id).unwrap().is_none());
+
+    // De même pour son annulation.
+    let retour = || match annule(&r.journaux, &suite.id).unwrap() {
+        Annulation::Remettre(v) => v,
+        a => panic!("{a:?}"),
+    };
+    let t = tenu(&vers.join("src\\b"));
+    let bilan = retour().va(&r, &mut s, &Controle::default()).unwrap();
+    assert!(bilan.cedee, "{bilan:?}");
+    drop(t);
+    let i = interrompue(&r.journaux, &bilan.id).unwrap().unwrap();
+    let fin = i.reprend(&r, &mut s, &Controle::default()).unwrap();
+    assert!(!fin.cedee && fin.echecs.is_empty(), "{fin:?}");
+    identiques(&portrait(&src), &avant);
     sans_reste(&vers);
 }
 

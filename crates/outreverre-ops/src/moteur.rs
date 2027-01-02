@@ -96,6 +96,8 @@ pub enum Reaction {
     Reessaie,
     Passe,
     Arrete,
+    /// S'arrête sans clore le journal : un programme qui a plus de droits reprendra.
+    Cede,
 }
 
 /// Répond aux questions de l'opération. Appelé depuis son fil.
@@ -114,6 +116,8 @@ pub struct Bilan {
     pub passes: u64,
     pub echecs: Vec<Echec>,
     pub arretee: bool,
+    /// Arrêtée par [`Reaction::Cede`] : à reprendre avec [`crate::interrompue`].
+    pub cedee: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -308,8 +312,7 @@ impl<'a> Moteur<'a> {
             }
             self.fait_avec_soin(rang, a)?;
         }
-        self.journal.fin()?;
-        Ok(self.bilan)
+        self.conclut()
     }
 
     pub(crate) fn va(mut self, ordre: &Ordre) -> io::Result<Bilan> {
@@ -340,7 +343,13 @@ impl<'a> Moteur<'a> {
         if !self.bilan.arretee {
             self.fait_le_lot()?;
         }
-        self.journal.fin()?;
+        self.conclut()
+    }
+
+    fn conclut(self) -> io::Result<Bilan> {
+        if !self.bilan.cedee {
+            self.journal.fin()?;
+        }
         Ok(self.bilan)
     }
 
@@ -380,6 +389,11 @@ impl<'a> Moteur<'a> {
             Reaction::Reessaie => return true,
             Reaction::Passe => {}
             Reaction::Arrete => self.bilan.arretee = true,
+            Reaction::Cede => {
+                self.bilan.arretee = true;
+                self.bilan.cedee = true;
+                return false;
+            }
         }
         self.bilan.echecs.push(e);
         false

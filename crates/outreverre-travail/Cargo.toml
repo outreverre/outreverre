@@ -13,3 +13,4 @@ workspace = true
 [target.'cfg(windows)'.dependencies]
 outreverre-ipc = { path = "../outreverre-ipc" }
 outreverre-ops = { path = "../outreverre-ops" }
+outreverre-shell = { path = "../outreverre-shell" }
