@@ -570,6 +570,8 @@ fn ouvrier() {
         let bilan = i.reprend(&r, &mut s, &Controle::default()).unwrap();
         assert!(bilan.echecs.is_empty(), "{bilan:?}");
     }
+    // Une coupure peut tomber ici, l'opération finie. Le délai la rend fréquente.
+    std::thread::sleep(Duration::from_millis(150));
     fs::write(b.join("fini"), "").unwrap();
 }
 
