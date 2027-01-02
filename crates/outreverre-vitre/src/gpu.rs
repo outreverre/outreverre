@@ -6,7 +6,8 @@ use std::mem::size_of;
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile};
 use windows::Win32::Graphics::Direct3D::{
-    D3D_DRIVER_TYPE_HARDWARE, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP, D3D_SHADER_MACRO, ID3DBlob,
+    D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP,
+    D3D_SHADER_MACRO, ID3DBlob,
 };
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC};
@@ -41,12 +42,22 @@ fn cree<T>(o: Option<T>) -> Res<T> {
 
 impl Gpu {
     pub(crate) fn new() -> Res<Self> {
+        Self::avec(D3D_DRIVER_TYPE_HARDWARE)
+    }
+
+    /// Le moteur logiciel de Windows : lent, mais pareil partout.
+    #[cfg(test)]
+    pub(crate) fn logiciel() -> Res<Self> {
+        Self::avec(windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP)
+    }
+
+    fn avec(pilote: D3D_DRIVER_TYPE) -> Res<Self> {
         let (mut dev, mut ctx) = (None, None);
         // SAFETY: les pointeurs de sortie visent des variables locales vivantes.
         unsafe {
             D3D11CreateDevice(
                 None,
-                D3D_DRIVER_TYPE_HARDWARE,
+                pilote,
                 HMODULE::default(),
                 D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                 None,
@@ -226,6 +237,14 @@ impl Gpu {
             c.Draw(4, 0);
             c.PSSetShaderResources(0, Some(&[None, None]));
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn description(&self, i: &Image) -> D3D11_TEXTURE2D_DESC {
+        let mut d = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: sortie locale.
+        unsafe { i.tex.GetDesc(&mut d) };
+        d
     }
 
     pub(crate) fn niveaux(&self, i: &Image) {

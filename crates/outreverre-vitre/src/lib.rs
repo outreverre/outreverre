@@ -7,6 +7,8 @@
 #![cfg(windows)]
 #![allow(unsafe_code)]
 
+#[cfg(test)]
+mod apercu;
 mod derriere;
 mod fil;
 mod gpu;

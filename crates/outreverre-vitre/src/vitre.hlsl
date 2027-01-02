@@ -58,10 +58,10 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
                       rr(p + float2(0.0, 0.7), T, 26.0) - rr(p - float2(0.0, 0.7), T, 26.0));
     g /= max(length(g), 1e-4);
     float b = 26.0, u = 1.0 - saturate(-d / b);
-    float q = max(1.0 - u * u * u * u, 0.01), h = pow(q, 0.25), sl = min(u * u * u / pow(q, 0.75), 3.0);
+    float q = max(1.0 - u * u * u, 0.01), h = pow(q, 1.0 / 3.0), sl = min(u * u / pow(q, 2.0 / 3.0), 3.0);
     float3 n = normalize(float3(g * sl, 1.0)), I = float3(0.0, 0.0, -1.0);
     float dep = h * b + 44.0;
-    float3 r1 = refract(I, n, 1.0 / 1.48), r2 = refract(I, n, 1.0 / 1.5), r3 = refract(I, n, 1.0 / 1.525);
+    float3 r1 = refract(I, n, 1.0 / 1.465), r2 = refract(I, n, 1.0 / 1.5), r3 = refract(I, n, 1.0 / 1.545);
     float3 c = float3(tap(p + r1.xy / -r1.z * dep, 0.0).r, tap(p + r2.xy / -r2.z * dep, 0.0).g,
                       tap(p + r3.xy / -r3.z * dep, 0.0).b);
     if (uFlou > 0.0) {
@@ -69,19 +69,32 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
         if (k > 0.0) c = lerp(c, doux(p + r2.xy / -r2.z * dep), k);
     }
 
+    // Le verre ravive ce qu'il montre, comme le ferait un verre plein.
+    c = saturate(lerp(ecl(c).xxx, c, 1.35));
+    // Couleur du liseré : celle qui arrive au bord, à pleine clarté. Un fond gris donne du blanc.
+    float3 vif = c / max(max(c.r, max(c.g, c.b)), 0.25);
+    vif = lerp(vif, 1.0, 0.35);
+
+    // Lumière fixe en haut à gauche, et son rappel en bas à droite. L'ombre du bord et le halo viennent
+    // avant la teinte, qui garantit ainsi le contraste jusqu'au ras du bord ; seul le trait net passe après.
+    float f = dot(g, normalize(float2(-0.55, -1.0))), dc = -rr(p, T, uCoin);
+    float face = 0.3 + 0.7 * f * f;
+    c *= 1.0 - (uClair > 0.5 ? 0.16 : 0.05) * u * u;
+    c += vif * (0.20 * exp(-max(dc, 0.0) / 2.5) * face + u * u * (0.06 * max(f, 0.0) + 0.04 * max(-f, 0.0)));
+
     // Teinte : faible partout, plus forte seulement là où le texte l'exige. Mêmes seuils que le
     // verre tiré du fond d'écran, dans outreverre-hote.
     float3 l = lin(c), teinte = uClair > 0.5 ? float3(0.94, 0.92, 0.93) : float3(0.008, 0.012, 0.05);
     l = lerp(l, teinte, 0.06);
+    // Un corps : devant du noir, le verre garde une lueur froide au lieu de disparaître.
+    if (uClair < 0.5) l += float3(0.004, 0.006, 0.012);
     float e = ecl(l), v = e, ec = ecl(teinte);
     if (uClair > 0.5) { if (e < 0.5) v = 0.25 + 0.25 * exp((e - 0.5) / 0.25); }
     else if (e > 0.075) v = 0.145 - 0.07 * exp((0.075 - e) / 0.07);
     l = lerp(l, teinte, abs(ec - e) < 1e-3 ? 0.0 : saturate((v - e) / (ec - e)));
     c = pow(l, 1.0 / 2.2);
 
-    float f = dot(g, normalize(float2(-0.55, -1.0)));
-    c *= 1.0 - 0.16 * u * u;
-    c += smoothstep(1.6, 0.2, -rr(p, T, uCoin)) * (0.12 + 0.88 * f * f) * 0.68 + 0.1 * u * u * max(f, 0.0);
+    c = lerp(c, vif, smoothstep(1.6, 0.2, dc) * face * 0.85);
     return float4(saturate(c) * a, a);
 }
 #endif

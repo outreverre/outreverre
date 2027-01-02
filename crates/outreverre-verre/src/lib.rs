@@ -1,6 +1,6 @@
 //! Le matériau : bord convexe d'une vitre, qui réfracte ce qui se trouve derrière.
 //!
-//! Même optique que `docs/reference/verre.frag.glsl`, calculée sur le processeur : seul le bord
+//! Même optique que `vitre.hlsl` d'`outreverre-vitre`, calculée sur le processeur : seul le bord
 //! dévie la lumière, le centre est plan.
 
 /// Largeur du bord, en pixels à 100 %.
@@ -8,7 +8,7 @@ const BORD: f32 = 26.0;
 /// Distance entre la vitre et l'image, sans compter l'épaisseur du bord.
 const RECUL: f32 = 44.0;
 /// Indices du rouge, du vert et du bleu.
-const INDICES: [f32; 3] = [1.48, 1.5, 1.525];
+const INDICES: [f32; 3] = [1.465, 1.5, 1.545];
 /// Rayon des coins d'une fenêtre de Windows 11, pour le liseré.
 const COIN: f32 = 8.0;
 /// Fils au plus : au-delà, les lancer coûte plus que le calcul.
@@ -70,9 +70,9 @@ fn profil(bord: f32, echelle: f32) -> Vec<Rayon> {
         .map(|i| {
             let t = (i as f32 / FINESSE / bord).min(1.0);
             let u = 1.0 - t;
-            let q = (1.0 - u.powi(4)).max(0.01);
-            let pente = (u.powi(3) / q.powf(0.75)).min(3.0);
-            let chemin = q.powf(0.25) * bord + RECUL * echelle;
+            let q = (1.0 - u.powi(3)).max(0.01);
+            let pente = (u.powi(2) / q.powf(2.0 / 3.0)).min(3.0);
+            let chemin = q.cbrt() * bord + RECUL * echelle;
             let incident = pente.atan();
             Rayon {
                 devie: INDICES.map(|n| {
@@ -149,7 +149,9 @@ struct Trait {
     rayon: Rayon,
     /// Sort de la vitre.
     sens: [f32; 2],
-    lumiere: i32,
+    /// Halo ajouté, sur 255, et part du trait net, sur 256. Les deux prennent la couleur du fond.
+    halo: i32,
+    lisere: i32,
     /// Clarté gardée, sur 256.
     garde: i32,
 }
@@ -174,15 +176,23 @@ impl Scene<'_> {
             flou: 1.0,
             ..Rayon::default()
         });
-        // Lumière fixe en haut à gauche : liseré d'un pixel, et son rappel en bas à droite.
+        // Lumière fixe en haut à gauche, et son rappel en bas à droite : un trait net, puis un halo.
         let (d, n) = bord(p, taille, COIN * self.v.echelle);
         let face = (n[0] * -0.55 - n[1]) / 1.141;
-        let lisere = lisse(1.6, 0.2, -d / self.v.echelle) * (0.12 + 0.88 * face * face) * 0.68;
-        let lueur = rayon.lueur * if face > 0.0 { 0.1 * face } else { -0.05 * face };
+        let d = -d / self.v.echelle;
+        let eclaire = 0.3 + 0.7 * face * face;
+        let halo = 0.2 * (-d.max(0.0) / 2.5).exp() * eclaire
+            + rayon.lueur
+                * if face > 0.0 {
+                    0.06 * face
+                } else {
+                    -0.04 * face
+                };
         Trait {
             rayon,
             sens,
-            lumiere: ((lisere + lueur) * 255.0) as i32,
+            halo: (halo * 255.0) as i32,
+            lisere: (lisse(1.6, 0.2, d) * eclaire * 0.85 * 256.0) as i32,
             garde: 256 - (rayon.lueur * OMBRE * 256.0) as i32,
         }
     }
@@ -216,12 +226,27 @@ impl Scene<'_> {
             }
         }
         let f = if flou > 0 { self.flou.point(x1, y1) } else { c };
-        let mele = |c: u8, f: u8| {
+        let melange = |c: u8, f: u8| {
             let (c, f) = (i32::from(c), i32::from(f));
-            let c = c + (((f - c) * flou) >> 8);
-            (((c * t.garde) >> 8) + t.lumiere).clamp(0, 255) as u8
+            c + (((f - c) * flou) >> 8)
         };
-        [mele(c[0], f[0]), mele(c[1], f[1]), mele(c[2], f[2]), 255]
+        let c = [
+            melange(c[0], f[0]),
+            melange(c[1], f[1]),
+            melange(c[2], f[2]),
+        ];
+        // La couleur qui arrive au bord, à pleine clarté, et un tiers de blanc.
+        let haut = c[0].max(c[1]).max(c[2]).max(64);
+        let [b, v, r] = c.map(|c| {
+            let vif = if t.halo > 0 || t.lisere > 0 {
+                c * 166 / haut + 89
+            } else {
+                0
+            };
+            let c = ((c * t.garde) >> 8) + ((vif * t.halo) >> 8);
+            (c + (((vif - c) * t.lisere) >> 8)).clamp(0, 255) as u8
+        });
+        [b, v, r, 255]
     }
 
     /// Peint une ligne. Hors des coins, le rayon ne change que dans un sens : `colonnes` sert aux

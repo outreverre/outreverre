@@ -3517,7 +3517,6 @@ dependencies = [
  "image",
  "outreverre-core",
  "outreverre-ipc",
- "outreverre-ops",
  "outreverre-shell",
  "outreverre-verre",
  "outreverre-vitre",
@@ -3592,6 +3591,7 @@ version = "0.0.0"
 name = "outreverre-vitre"
 version = "0.0.0"
 dependencies = [
+ "image",
  "windows 0.101.0",
 ]
 
