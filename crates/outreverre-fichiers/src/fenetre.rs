@@ -1,6 +1,7 @@
 //! La fenêtre de fichiers. Elle ne touche ni disque ni COM : tout passe par des fils à part.
 
 pub(crate) mod ecriture;
+mod menu;
 
 use std::{
     ffi::OsString,
@@ -87,6 +88,7 @@ struct Fenetre {
     /// Colonnes ajoutées aux détails, si la fenêtre est assez large.
     extra: Genre,
     ecriture: Ecriture,
+    menu: Option<menu::Menu>,
     envoi: Sender<Nouvelle>,
     _abonnements: Vec<Subscription>,
 }
@@ -137,6 +139,8 @@ impl Fenetre {
             if window.is_window_active() {
                 f.verre.verifie(window, &f.envoi);
                 f.verifie_la_coupe();
+            } else {
+                f.menu = None;
             }
         });
         let focus = cx.focus_handle();
@@ -194,6 +198,7 @@ impl Fenetre {
             types: Types::default(),
             extra: Genre::General,
             ecriture: Ecriture::new(),
+            menu: None,
             envoi,
             _abonnements: vec![abonnement, bouge, active],
         };
@@ -314,6 +319,7 @@ impl Fenetre {
     /// L'onglet `i` vient de passer devant.
     fn arrive(&mut self, i: usize) {
         self.courant = i;
+        self.menu = None;
         self.mode = Mode::Liste;
         self.tire = None;
         self.defilement_onglets.scroll_to_item(i);
@@ -370,6 +376,7 @@ impl Fenetre {
 
     fn charge(&mut self) {
         self.numeros += 1;
+        self.menu = None;
         self.mode = Mode::Liste;
         self.o.charge(self.numeros, &self.envoi, &self.poste);
         let montre = |o: &Onglet| o.charge && *o.lieux.actuel() == Lieu::CePc;
@@ -704,7 +711,7 @@ impl Fenetre {
         if matches!(self.mode, Mode::Nom(_)) {
             return;
         }
-        if self.touche_ecriture(e, window, cx) {
+        if self.touche_menu(e, window, cx) || self.touche_ecriture(e, window, cx) {
             cx.stop_propagation();
             return cx.notify();
         }
@@ -1209,6 +1216,13 @@ impl Fenetre {
                     window.focus(&f.focus, cx);
                     cx.stop_propagation();
                     cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |f, e: &MouseDownEvent, window, cx| {
+                    f.menu_sur(id, e.position, window, cx);
+                    cx.stop_propagation();
                 }),
             )
             .on_mouse_down(
@@ -1847,6 +1861,7 @@ impl Render for Fenetre {
                 }),
             )
             .children(self.verre.dessin(window, cx))
+            .children(self.dessin_du_menu(cx))
             .child(self.entete(window, cx))
             .child(
                 div()
@@ -1910,6 +1925,10 @@ impl Render for Fenetre {
                                             window.focus(&f.focus, cx);
                                             cx.notify();
                                         }),
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(Self::menu_du_vide),
                                     )
                                     // Hors d'un dossier de la liste : dans celui qu'elle montre.
                                     .on_drop(cx.listener(|f, t: &Traine, window, cx| {

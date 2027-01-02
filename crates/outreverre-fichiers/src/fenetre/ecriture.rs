@@ -446,12 +446,8 @@ impl Fenetre {
 
     /// Les éléments choisis, ou une explication au pied de la fenêtre.
     fn choisis(&mut self) -> Option<Lot> {
-        let l = &self.o.vue.liste;
         let lieu = self.o.lieux.actuel().clone();
-        let entrees: Vec<_> = (0..l.len())
-            .filter(|&r| l.id(r).is_some_and(|id| self.o.selection.contient(id)))
-            .filter_map(|r| l.entree(r).cloned())
-            .collect();
+        let entrees: Vec<_> = self.entrees_choisies().cloned().collect();
         if entrees.is_empty() {
             return None;
         }
@@ -460,6 +456,33 @@ impl Fenetre {
             return None;
         }
         Some(Lot { lieu, entrees })
+    }
+
+    fn entrees_choisies(&self) -> impl Iterator<Item = &Arc<Entree>> {
+        let l = &self.o.vue.liste;
+        (0..l.len())
+            .filter(|&r| l.id(r).is_some_and(|id| self.o.selection.contient(id)))
+            .filter_map(|r| l.entree(r))
+    }
+
+    /// Tout ce qui est choisi est un fichier ou un dossier du disque.
+    pub(super) fn selection_sur_disque(&self) -> bool {
+        let lieu = self.o.lieux.actuel();
+        self.entrees_choisies().all(|e| a_un_chemin(lieu, e))
+    }
+
+    /// Un chemin par ligne, entre guillemets, comme l'Explorateur.
+    pub(super) fn chemins_en_texte(&self) -> String {
+        let lieu = self.o.lieux.actuel();
+        let v: Vec<_> = self
+            .entrees_choisies()
+            .map(|e| format!("\"{}\"", chemin(lieu, e).display()))
+            .collect();
+        v.join("\r\n")
+    }
+
+    pub(super) fn peut_defaire(&self, o: Origine) -> bool {
+        self.ecriture.historique.peut(o)
     }
 
     /// Le dossier montré, s'il peut recevoir des fichiers.
@@ -540,7 +563,7 @@ impl Fenetre {
 
     // Presse-papiers
 
-    fn copie(&mut self, coupe: bool) {
+    pub(super) fn copie(&mut self, coupe: bool) {
         let Some(lot) = self.choisis() else { return };
         self.o.message = None;
         ailleurs(&self.envoi, move || {
@@ -552,7 +575,7 @@ impl Fenetre {
         });
     }
 
-    fn colle(&mut self) {
+    pub(super) fn colle(&mut self) {
         let Some(vers) = self.ici() else { return };
         ailleurs(&self.envoi, move || {
             let r = presse::lit().map_err(|e| e.message());
@@ -621,7 +644,7 @@ impl Fenetre {
         });
     }
 
-    fn cree_un_dossier(&mut self, cx: &mut Context<'_, Self>) {
+    pub(super) fn cree_un_dossier(&mut self, cx: &mut Context<'_, Self>) {
         let Some(ici) = self.ici() else { return };
         let n = self.commence("Nouveau dossier".into(), Origine::Neuve, None, cx);
         self.travaille(n, move || {
@@ -633,7 +656,7 @@ impl Fenetre {
     }
 
     /// Ouvre le champ du nom sur l'élément actif.
-    fn edite_le_nom(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+    pub(super) fn edite_le_nom(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let Some(rang) = self.o.rang_actif() else {
             return;
         };
@@ -691,7 +714,7 @@ impl Fenetre {
         }
     }
 
-    fn supprime(&mut self, definitif: bool, cx: &mut Context<'_, Self>) {
+    pub(super) fn supprime(&mut self, definitif: bool, cx: &mut Context<'_, Self>) {
         let Some(lot) = self.choisis() else { return };
         if definitif {
             self.demande(Demande::Definitif {
@@ -727,7 +750,7 @@ impl Fenetre {
     }
 
     /// Annule ou rétablit la dernière chose faite.
-    fn defait(&mut self, origine: Origine, cx: &mut Context<'_, Self>) {
+    pub(super) fn defait(&mut self, origine: Origine, cx: &mut Context<'_, Self>) {
         if !self.ecriture.cours.is_empty() {
             // Dans l'ordre : la suivante peut dépendre de celle qui se défait.
             if self

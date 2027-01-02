@@ -13,6 +13,7 @@ use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, po
 use super::*;
 use crate::fenetre::{
     Depart, Etat,
+    menu::Choix,
     tests::{Banc, actif, attend, pret},
 };
 
@@ -233,6 +234,68 @@ fn supprimer_pour_de_bon_demande(cx: &mut TestAppContext) {
         attend(&f, cx, "renoncé", fini);
         assert!(b.0.join("alpha.txt").exists());
     }
+}
+
+#[gpui::test]
+fn menu_du_clic_droit(cx: &mut TestAppContext) {
+    let b = Banc::new("menu");
+    let (f, cx) = ouvre(&b, cx);
+    let choix = |f: &Fenetre| f.menu.as_ref().map(|m| m.choix()).unwrap_or_default();
+    let clic = |cx: &mut VisualTestContext, p| {
+        cx.simulate_mouse_down(p, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(p, MouseButton::Right, Modifiers::default());
+        cx.run_until_parked();
+    };
+
+    // Sur un élément hors de la sélection : lui seul. Sur un élément choisi : tous.
+    choisit(&f, cx, &["alpha.txt", "bravo.txt"]);
+    cx.run_until_parked();
+    let (bravo, charlie) = f.read_with(cx, |f, _| (place(f, "bravo.txt"), place(f, "Charlie.txt")));
+    clic(cx, bravo);
+    f.read_with(cx, |f, _| {
+        assert_eq!(f.o.selection.len(), 2);
+        assert!(!choix(f).contains(&Choix::Renomme) && choix(f).contains(&Choix::Jette));
+    });
+    cx.simulate_keystrokes("escape");
+    f.read_with(cx, |f, _| {
+        assert!(f.menu.is_none() && f.o.selection.len() == 2);
+    });
+    clic(cx, charlie);
+    f.read_with(cx, |f, _| {
+        assert_eq!(actif(f).as_deref(), Some("Charlie.txt"));
+        assert!(choix(f).contains(&Choix::OuvreAvec));
+    });
+
+    // Un clic ailleurs le ferme.
+    cx.simulate_click(bravo + point(px(500.0), px(0.0)), Modifiers::default());
+    assert!(f.read_with(cx, |f, _| f.menu.is_none()));
+
+    // Renommer par le menu, à la souris.
+    clic(cx, charlie);
+    let rang = f.read_with(cx, |f, _| {
+        choix(f).iter().position(|c| *c == Choix::Renomme).unwrap()
+    });
+    // Deux filets de 9 pixels au-dessus de ce groupe, et la marge du menu.
+    let p = charlie + point(px(40.0), px(4.0 + 18.0 + 32.0 * rang as f32 + 16.0));
+    cx.simulate_click(p, Modifiers::default());
+    f.read_with(cx, |f, _| assert!(matches!(f.mode, Mode::Nom(_))));
+    cx.simulate_input("zoulou");
+    cx.simulate_keystrokes("enter");
+    attend(&f, cx, "renommé", |f| a(f, "zoulou.txt") && fini(f));
+
+    // Dans le vide, puis au clavier : annuler ce nom.
+    clic(cx, charlie + point(px(0.0), px(32.0 * 5.0)));
+    f.read_with(cx, |f, _| {
+        assert!(f.o.selection.is_empty() && choix(f).contains(&Choix::NouveauDossier));
+        assert!(!choix(f).contains(&Choix::Retablit));
+    });
+    cx.simulate_keystrokes("down down down enter");
+    attend(&f, cx, "annulé", |f| a(f, "Charlie.txt") && fini(f));
+
+    // Maj+F10 ouvre le menu de l'élément actif, sur son premier choix.
+    choisit(&f, cx, &["Beta"]);
+    cx.simulate_keystrokes("shift-f10 down enter");
+    attend(&f, cx, "onglet à côté", |f| f.rangs.len() == 2);
 }
 
 /// Sur un disque jetable : le presse-papiers, la Corbeille, et tout ce qui enlève.

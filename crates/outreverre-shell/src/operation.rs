@@ -111,6 +111,16 @@ impl Historique {
         }
     }
 
+    /// Y a-t-il quelque chose à défaire, ou à refaire ?
+    #[must_use]
+    pub fn peut(&self, o: Origine) -> bool {
+        match o {
+            Origine::Neuve => false,
+            Origine::Annulation => !self.faits.is_empty(),
+            Origine::Retablissement => !self.defaits.is_empty(),
+        }
+    }
+
     /// Range ce qui vient d'être fait. Une chose neuve rend caduc ce qui pouvait se rétablir.
     pub fn range(&mut self, o: Origine, f: Fait) {
         let pile = match o {
